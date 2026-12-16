@@ -1,7 +1,7 @@
 {
   "name": "proofrun",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Proofrun \u2014 an AI QA tester that runs plain-English tests in your browser tab.",
   "author": "Ramakrishna Gampa",
   "license": "MIT",

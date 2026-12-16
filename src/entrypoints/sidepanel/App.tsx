@@ -93,7 +93,7 @@ function Main() {
               </Badge>
             ) : (
               <Badge tone="neutral">
-                <ShieldOff className="size-3" /> Not allowed
+                <ShieldOff className="size-3" /> Asks first
               </Badge>
             )
           ) : (

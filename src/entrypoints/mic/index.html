@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Allow the microphone · Proofrun</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font:
+          15px/1.5 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          sans-serif;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(circle at 50% 0%, #2a1f4d, #0b0b12 60%);
+        color: #ece9f5;
+      }
+      .card {
+        width: min(440px, 90vw);
+        padding: 32px;
+        border-radius: 20px;
+        background: #15131f;
+        border: 1px solid #2b2740;
+        text-align: center;
+        box-shadow: 0 30px 80px -30px #7c5cff55;
+      }
+      .icon {
+        font-size: 44px;
+      }
+      h1 {
+        font-size: 22px;
+        margin: 10px 0 6px;
+        letter-spacing: -0.01em;
+      }
+      p {
+        color: #a59fbd;
+        margin: 0 0 18px;
+      }
+      button {
+        font: inherit;
+        font-weight: 600;
+        border: 0;
+        border-radius: 12px;
+        padding: 11px 20px;
+        background: #7c5cff;
+        color: white;
+        cursor: pointer;
+      }
+      button:hover {
+        filter: brightness(1.1);
+      }
+      .ok {
+        color: #4ade80;
+      }
+      .bad {
+        color: #f87171;
+      }
+      small {
+        display: block;
+        margin-top: 16px;
+        color: #6f6888;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="icon" id="icon">🎤</div>
+      <h1 id="title">Let Proofrun hear you</h1>
+      <p id="body">
+        Chrome will ask to use your microphone. Click <b>Allow</b> so you can speak commands in the
+        Proofrun side panel.
+      </p>
+      <button id="allow" type="button">Allow microphone</button>
+      <small>Proofrun only listens while the 🎤 button in the side panel is on.</small>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

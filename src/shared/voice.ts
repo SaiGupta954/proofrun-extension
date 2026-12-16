@@ -112,6 +112,9 @@ export async function say(text: string): Promise<boolean> {
   const voiceName = pickVoice(await chrome.tts.getVoices(), navigator.language || 'en-US');
   if (voiceName === null) return false;
   chrome.tts.stop();
-  chrome.tts.speak(text, { voiceName, rate: 1.05, enqueue: false });
+  chrome.tts.speak(text, { voiceName, rate: 1.05, enqueue: false }, () => {
+    // If the chosen voice cannot speak, let the system pick its default one.
+    if (chrome.runtime.lastError) chrome.tts.speak(text, { enqueue: false });
+  });
   return true;
 }

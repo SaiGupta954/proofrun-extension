@@ -17,12 +17,13 @@ export async function runAction(
   label?: string,
 ): Promise<ActResult> {
   const settings = await loadSettings();
-  const tab = await ensureAllowed(tabId);
 
   if (action.type === 'navigate') {
+    // Leaving a page is always fine; only the destination must be allowed.
+    const tab = await chrome.tabs.get(tabId);
     let url: string;
     try {
-      url = new URL(action.url, tab.url).href;
+      url = new URL(action.url, /^https?:/.test(tab.url ?? '') ? tab.url : undefined).href;
     } catch {
       return { ok: false, message: `Invalid URL: ${action.url}` };
     }
@@ -42,6 +43,7 @@ export async function runAction(
     };
   }
 
+  const tab = await ensureAllowed(tabId);
   await ensureInjected(tabId);
   const before = tab.url;
   const trusted =

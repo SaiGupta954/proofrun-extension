@@ -24,7 +24,7 @@ import {
   type RunStep,
 } from '@/shared/run';
 import { loadSecrets, makeMasker, maskDeep, substitute } from '@/shared/secrets';
-import { loadSettings, type Settings } from '@/shared/settings';
+import { loadSettings, saveSettings, type Settings } from '@/shared/settings';
 import { runSentence, say } from '@/shared/voice';
 import { isSeriousNetwork, issuesForModel, formatConsole, formatNetwork } from '@/shared/telemetry';
 import { runAction } from './executor';
@@ -38,7 +38,7 @@ import {
   stopTelemetry,
   telemetrySnapshot,
 } from './telemetry';
-import { ensureAllowed, ensureInjected, waitForLoad } from './tabs';
+import { ensureInjected, waitForLoad } from './tabs';
 
 /**
  * The agent orchestrator: observe → decide → act, until done / fail / the
@@ -66,14 +66,16 @@ let mask: (s: string) => string = (t) => t;
 
 export async function planTest(tabId: number, test: string, projectId?: string) {
   const settings = await loadSettings();
-  const tab = await ensureAllowed(tabId);
+  const tab = await chrome.tabs.get(tabId);
+  // The model only learns the address of a page the user allowed.
+  const visible = !!tab.url && isUrlAllowed(tab.url, settings.allowedDomains);
   const id = settings.activeProvider;
   const cfg = settings.providers[id];
   // A secret value pasted straight into the test still never reaches the model.
   const m = makeMasker(await loadSecrets(projectId));
   return providers[id].extractPlan(cfg, m(test), {
-    url: m(tab.url ?? ''),
-    title: m(tab.title ?? ''),
+    url: visible ? m(tab.url ?? '') : 'a new tab',
+    title: visible ? m(tab.title ?? '') : '',
   });
 }
 
@@ -88,7 +90,9 @@ export async function startRun(
   const existing = await getActiveRun();
   if (existing?.status === 'running') throw new Error('A test is already running. Stop it first.');
   const settings = await loadSettings();
-  const tab = await ensureAllowed(tabId);
+  // Any tab may start a run: pages that are not allowed stay hidden from the
+  // model until the user allows their site (asked during the run).
+  const tab = await chrome.tabs.get(tabId);
   const provider = settings.activeProvider;
   const model = settings.providers[provider].model;
   if (!model) throw new Error('Choose a model in Settings first.');
@@ -115,6 +119,11 @@ export async function startRun(
     network: [],
     telemetry: settings.captureTelemetry ? 'on' : 'off',
   };
+  // Chrome's own pages (new tab, settings) cannot be debugged or read: start blank.
+  if (!/^https?:|^about:blank/.test(tab.url ?? '')) {
+    await chrome.tabs.update(tabId, { url: 'about:blank' });
+    await waitForLoad(tabId, 3000).catch(() => {});
+  }
   if (settings.captureTelemetry) {
     try {
       await startTelemetry(tabId);
@@ -244,20 +253,22 @@ async function runLoop(): Promise<void> {
     if (run.steps.length >= run.maxSteps)
       return finish(run, 'failed', `Reached the ${run.maxSteps}-step limit before finishing.`);
 
-    // OBSERVE
-    try {
-      await ensureAllowed(run.tabId);
-    } catch (err) {
-      return finish(run, 'failed', (err as Error).message);
-    }
-    await ensureInjected(run.tabId);
-    const obs = maskDeep(await sendToTab(run.tabId, 'dom:observe', {}), mask);
+    // OBSERVE: only pages on allowed sites are read; others look blank to the model.
+    const access = await pageAccess(run);
+    if (access === 'stopped') return;
+    run = (await getActiveRun()) ?? run;
+    if (run.status !== 'running') return;
+    let obs: Observation;
     let shot: Awaited<ReturnType<typeof captureShot>> | undefined;
-    try {
-      shot = await captureShot(run.tabId, 1024, secretValues);
-    } catch {
-      /* tab not visible: continue without a screenshot */
-    }
+    if (access.readable) {
+      await ensureInjected(run.tabId);
+      obs = maskDeep(await sendToTab(run.tabId, 'dom:observe', {}), mask);
+      try {
+        shot = await captureShot(run.tabId, 1024, secretValues);
+      } catch {
+        /* tab not visible: continue without a screenshot */
+      }
+    } else obs = blankObservation(access.url, access.note);
     const screenshotId = shot ? await putScreenshot(run.id, shot.full, shot.thumb) : undefined;
 
     const newIssues = drainNewIssues();
@@ -388,7 +399,22 @@ async function runLoop(): Promise<void> {
       current.endedAt = Date.now();
       return finish(run, 'failed', action.reason);
     } else if (isBrowserAction(action)) {
-      if (needsConfirmation(action, target, obs.url)) {
+      const newSite = action.type === 'navigate' ? await siteToAllow(action.url, obs.url) : null;
+      if (newSite) {
+        const approved = await askConfirmation(run, current, newSite);
+        run = (await getActiveRun()) ?? run;
+        if (run.status !== 'running') return;
+        if (approved) await allowSite(newSite);
+        else {
+          const s = run.steps.at(-1)!;
+          s.status = 'blocked';
+          s.message = `You did not allow ${newSite}.`;
+          s.endedAt = Date.now();
+          run.deniedHosts = [...(run.deniedHosts ?? []), newSite];
+          await persist(run);
+          continue;
+        }
+      } else if (needsConfirmation(action, target, obs.url)) {
         const approved = await askConfirmation(run, current);
         run = (await getActiveRun()) ?? run;
         if (run.status !== 'running') return;
@@ -492,10 +518,10 @@ function recordAssertion(
   step.endedAt = Date.now();
 }
 
-async function askConfirmation(run: RunRecord, step: RunStep): Promise<boolean> {
-  run.pendingConfirm = { step: step.index, label: step.label };
+async function askConfirmation(run: RunRecord, step: RunStep, site?: string): Promise<boolean> {
+  run.pendingConfirm = { step: step.index, label: step.label, site };
   step.status = 'blocked';
-  step.message = 'Waiting for your confirmation…';
+  step.message = site ? `Waiting for you to allow ${site}…` : 'Waiting for your confirmation…';
   await persist(run);
   await setControl({
     ...(await getControl()),
@@ -615,6 +641,95 @@ export async function announce(text: string): Promise<void> {
   } catch (err) {
     console.warn('[proofrun] could not speak the result', err);
   }
+}
+
+/** A page the model may not read: only its address (or nothing) is shown. */
+export function blankObservation(url: string, note: string): Observation {
+  return {
+    url,
+    title: note,
+    viewport: { w: 0, h: 0 },
+    scroll: { y: 0, maxY: 0 },
+    elements: [],
+    truncated: false,
+    tookMs: 0,
+  };
+}
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+};
+
+/** The host the user must allow before the agent opens this URL, or null. */
+async function siteToAllow(url: string, from: string): Promise<string | null> {
+  let href: string;
+  try {
+    href = new URL(url, /^https?:/.test(from) ? from : undefined).href;
+  } catch {
+    return null; // the executor reports the invalid URL
+  }
+  if (!/^https?:/.test(href)) return null;
+  const { allowedDomains } = await loadSettings();
+  return isUrlAllowed(href, allowedDomains) ? null : hostOf(href);
+}
+
+/** Adds a site to the allowed list (the user said yes in the panel). */
+async function allowSite(host: string) {
+  const settings = await loadSettings();
+  if (!settings.allowedDomains.includes(host))
+    await saveSettings({ ...settings, allowedDomains: [...settings.allowedDomains, host] });
+}
+
+/**
+ * Whether the agent may read the tab's page. A web page on a site that is not
+ * allowed yet makes Proofrun ask once; if the user says no, the page stays blank.
+ */
+async function pageAccess(
+  run: RunRecord,
+): Promise<{ readable: true } | { readable: false; url: string; note: string } | 'stopped'> {
+  const tab = await chrome.tabs.get(run.tabId);
+  const url = tab.url ?? '';
+  if (!/^https?:/.test(url))
+    return { readable: false, url: 'about:blank', note: 'Empty tab: use navigate to open a site.' };
+  const { allowedDomains } = await loadSettings();
+  if (isUrlAllowed(url, allowedDomains)) return { readable: true };
+  const host = hostOf(url);
+  const hidden = {
+    readable: false as const,
+    url: `https://${host}/`,
+    note: `Page hidden: the user has not allowed ${host}. Use navigate to open another site.`,
+  };
+  if (run.deniedHosts?.includes(host)) return hidden;
+  const step: RunStep = {
+    index: run.steps.length + 1,
+    label: `Use ${host}`,
+    status: 'thinking',
+    startedAt: Date.now(),
+    url,
+    source: 'ai',
+  };
+  run.steps.push(step);
+  const approved = await askConfirmation(run, step, host);
+  const r = (await getActiveRun()) ?? run;
+  if (r.status !== 'running') return 'stopped';
+  const s = r.steps.at(-1)!;
+  s.endedAt = Date.now();
+  if (approved) {
+    await allowSite(host);
+    s.status = 'ok';
+    s.message = `You allowed ${host}.`;
+    await persist(r);
+    return { readable: true };
+  }
+  s.status = 'blocked';
+  s.message = `You did not allow ${host}, so its page stays hidden.`;
+  r.deniedHosts = [...(r.deniedHosts ?? []), host];
+  await persist(r);
+  return hidden;
 }
 
 /** "Explain failure": the model summarizes the likely cause from the evidence. */

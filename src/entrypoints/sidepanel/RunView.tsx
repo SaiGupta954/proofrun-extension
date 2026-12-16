@@ -285,11 +285,24 @@ function ConfirmBanner({ run }: { run: RunRecord }) {
       <div className="flex gap-2">
         <ShieldAlert className="text-warn mt-0.5 size-4 shrink-0" />
         <div className="min-w-0">
-          <div className="text-warn font-medium">Confirm this action</div>
-          <div className="text-muted mt-0.5 text-[12px]">
-            <span className="text-fg font-medium">{pc.label}</span> looks final or destructive
-            {host && ` on ${host}`}.
-          </div>
+          {pc.site ? (
+            <>
+              <div className="text-warn font-medium">Allow Proofrun on {pc.site}?</div>
+              <div className="text-muted mt-0.5 text-[12px]">
+                To continue, the agent needs to open and use{' '}
+                <span className="text-fg font-medium">{pc.site}</span>. If you allow it, the site is
+                added to your allowed list (Settings → Safety).
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="text-warn font-medium">Confirm this action</div>
+              <div className="text-muted mt-0.5 text-[12px]">
+                <span className="text-fg font-medium">{pc.label}</span> looks final or destructive
+                {host && ` on ${host}`}.
+              </div>
+            </>
+          )}
         </div>
       </div>
       <div className="mt-2.5 flex justify-end gap-2">
@@ -298,14 +311,14 @@ function ConfirmBanner({ run }: { run: RunRecord }) {
           variant="ghost"
           onClick={() => void send('run:confirm', { approve: false })}
         >
-          Don’t do it
+          {pc.site ? 'Don’t allow' : 'Don’t do it'}
         </Button>
         <Button
           size="sm"
           variant="primary"
           onClick={() => void send('run:confirm', { approve: true })}
         >
-          Allow once
+          {pc.site ? `Allow ${pc.site}` : 'Allow once'}
         </Button>
       </div>
     </motion.div>

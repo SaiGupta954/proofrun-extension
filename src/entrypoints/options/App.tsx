@@ -13,6 +13,7 @@ import {
 import { Button, Card, Field, Input, Logo, Segmented, Switch } from '@/ui/components';
 import { pricingKey } from '@/shared/cost';
 import { say } from '@/shared/voice';
+import { openMicPermission } from '@/ui/hooks/useVoiceInput';
 import { useSettings } from '@/ui/hooks/useSettings';
 import { toast } from '@/ui/hooks/useToast';
 import { DomainsEditor } from '@/ui/settings/DomainsEditor';
@@ -295,6 +296,41 @@ export function App() {
                   label="Read results aloud"
                   checked={settings.speakResults}
                   onChange={(v) => void update({ speakResults: v })}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="font-medium">Run voice commands right away</div>
+                  <div className="text-muted text-[12px]">
+                    After you speak with 🎤, Proofrun plans and starts at once, without the plan
+                    review. Turn off to check the plan first.{' '}
+                    <button
+                      type="button"
+                      className="text-accent underline-offset-2 hover:underline"
+                      onClick={() => void openMicPermission()}
+                    >
+                      Allow the microphone
+                    </button>
+                  </div>
+                </div>
+                <Switch
+                  label="Run voice commands right away"
+                  checked={settings.voiceAutoRun}
+                  onChange={(v) => void update({ voiceAutoRun: v })}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="font-medium">Use Google’s speech service when needed</div>
+                  <div className="text-muted text-[12px]">
+                    Proofrun turns speech into text on this computer when Chrome can. If it can’t,
+                    this lets Chrome send your voice to Google (free) while 🎤 is on.
+                  </div>
+                </div>
+                <Switch
+                  label="Use Google’s speech service when needed"
+                  checked={settings.voiceCloudOk}
+                  onChange={(v) => void update({ voiceCloudOk: v })}
                 />
               </div>
               <PricingField />

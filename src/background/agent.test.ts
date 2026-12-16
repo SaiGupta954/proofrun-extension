@@ -35,6 +35,13 @@ vi.stubGlobal('chrome', {
     },
   },
   runtime: { getPlatformInfo: async () => ({}) },
+  tabs: {
+    get: async (id: number) => ({ id, url: page.url, title: 'Shop' }),
+    update: async (_id: number, props: { url?: string }) => {
+      if (props.url) page.url = props.url;
+      return {};
+    },
+  },
 });
 
 // --- mocks ----------------------------------------------------------------------
@@ -43,7 +50,11 @@ const rect = { x: 0, y: 0, w: 1, h: 1 };
 const allowedCheck = vi.fn(async () => ({ url: page.url, title: 'Shop' }));
 const actions: Action[] = [];
 
-vi.mock('./tabs', () => ({ ensureAllowed: () => allowedCheck(), ensureInjected: async () => {} }));
+vi.mock('./tabs', () => ({
+  ensureAllowed: () => allowedCheck(),
+  ensureInjected: async () => {},
+  waitForLoad: async () => {},
+}));
 vi.mock('./screenshot', () => ({
   captureShot: async () => ({ full: new Blob(['f']), thumb: new Blob(['t']), base64: 'SHOT' }),
   blobToBase64: async () => 'SHOT',
@@ -259,6 +270,10 @@ describe('agent loop', () => {
 
   it('asks before destructive clicks off localhost, and respects "no"', async () => {
     page.url = 'https://staging.acme.io/account';
+    areas.local['proofrun:settings'] = {
+      ...(areas.local['proofrun:settings'] as object),
+      allowedDomains: ['staging.acme.io'],
+    };
     page.elements = [
       {
         ref: 'e1',
@@ -285,19 +300,58 @@ describe('agent loop', () => {
     expect(run.status).toBe('failed');
   });
 
-  it('stops when the tab leaves the allowed domains', async () => {
-    script = [J({ type: 'click', ref: 'e1' })];
-    let calls = 0;
-    allowedCheck.mockImplementation(async () => {
-      // startRun + first step pass; the second observation is off-list.
-      if (++calls > 2) throw new Error('evil.com is not on your allowed domains.');
-      return { url: page.url, title: 'Shop' };
+  const waitForConfirm = async () => {
+    for (let i = 0; i < 200 && !(await getActiveRun())?.pendingConfirm; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    return (await getActiveRun())?.pendingConfirm;
+  };
+
+  it('asks before using a site that is not allowed; "no" keeps the page hidden', async () => {
+    page.elements = [
+      { ref: 'e1', kind: 'interactive', role: 'link', name: 'Partner', tag: 'a', rect },
+    ];
+    script = [
+      () => {
+        page.url = 'https://evil.example/landing'; // the click left the allowed sites
+        return J({ type: 'click', ref: 'e1' });
+      },
+      J({ type: 'fail', reason: 'cannot see the page' }),
+    ];
+    await startRun(1, 't', { ...plan, assertions: [] });
+    expect(await waitForConfirm()).toMatchObject({
+      site: 'evil.example',
+      label: 'Use evil.example',
     });
-    await startRun(1, 't', plan);
+    await answerConfirm(false);
     const run = await untilFinished();
-    expect(run.status).toBe('failed');
-    expect(run.error).toMatch(/not on your allowed domains/);
-    expect(actions).toHaveLength(1);
+    expect(run.deniedHosts).toEqual(['evil.example']);
+    expect(run.steps[1]).toMatchObject({
+      status: 'blocked',
+      message: expect.stringMatching(/did not allow/),
+    });
+    // The model saw no elements from the hidden page.
+    expect(run.lastPageText).toMatch(/Page hidden/);
+    expect(run.lastPageText).not.toMatch(/Partner/);
+  });
+
+  it('starts from an empty tab and asks before opening a new site', async () => {
+    page.url = 'chrome://newtab/';
+    script = [
+      J({ type: 'navigate', url: 'https://www.youtube.com' }),
+      J({ type: 'done', summary: 'Opened YouTube.' }),
+    ];
+    await startRun(1, 'open YouTube', {
+      title: 'Open YouTube',
+      steps: ['Open https://www.youtube.com'],
+      assertions: [],
+    });
+    expect(await waitForConfirm()).toMatchObject({ site: 'www.youtube.com' });
+    await answerConfirm(true);
+    const run = await untilFinished();
+    expect(run.status).toBe('passed');
+    expect(actions).toEqual([{ type: 'navigate', url: 'https://www.youtube.com' }]);
+    const saved = areas.local['proofrun:settings'] as { allowedDomains: string[] };
+    expect(saved.allowedDomains).toContain('www.youtube.com');
   });
 
   it('flags page text that tries to instruct the agent', async () => {

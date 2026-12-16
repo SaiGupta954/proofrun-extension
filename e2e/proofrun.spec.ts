@@ -9,7 +9,8 @@ import { DEMO_TESTS } from '../src/shared/examples';
 import { startFakeModel } from './fake-model.mjs';
 
 const EXT = resolve(import.meta.dirname, '../.output/chrome-mv3');
-const SHOP = 'http://localhost:4173';
+const PORT = 4174;
+const SHOP = `http://localhost:${PORT}`;
 
 let ctx: BrowserContext;
 let ext: Page; // an extension page, for chrome.* calls
@@ -71,13 +72,21 @@ async function run(id: string, opts: { replay?: boolean } = {}): Promise<Run> {
 }
 
 test.beforeAll(async () => {
-  demo = await startDemo(4173);
+  // Its own shop on its own port, so a `pnpm demo` you have running is never touched.
+  demo = await startDemo(PORT);
   model = await startFakeModel();
   ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'proofrun-e2e-')), {
     headless: true,
     channel: 'chromium',
     executablePath: process.env.PROOFRUN_CHROMIUM || undefined,
-    args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+    args: [
+      `--disable-extensions-except=${EXT}`,
+      `--load-extension=${EXT}`,
+      // A site that is not on the default allowed list, served by the demo shop.
+      '--host-resolver-rules=MAP lumen.example 127.0.0.1',
+      '--use-fake-ui-for-media-stream',
+      '--use-fake-device-for-media-stream',
+    ],
     viewport: { width: 1280, height: 860 },
   });
   const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'));
@@ -219,4 +228,50 @@ test('checkout: the test card is allowed on localhost, a renamed button self-hea
   } finally {
     await bug('checkout-500', false);
   }
+});
+
+test('a plain task from an empty tab: asks before opening a new site, then goes there', async () => {
+  const blank = await ctx.newPage();
+  // A marker tells this blank tab apart from the browser's first one.
+  await blank.goto('about:blank#task');
+  const tabId = await ext.evaluate(
+    async () => (await chrome.tabs.query({})).find((t) => t.url === 'about:blank#task')!.id!,
+  );
+  const task = 'Open the Lumen shop';
+  const res = await ext.evaluate(
+    (payload) => chrome.runtime.sendMessage({ type: 'run:start', payload }),
+    {
+      tabId,
+      test: task,
+      plan: { title: task, steps: [`Open http://lumen.example:${PORT}`], assertions: [] },
+    },
+  );
+  expect(res, JSON.stringify(res)).toMatchObject({ ok: true });
+  const active = async () =>
+    (await ext.evaluate(
+      async () => (await chrome.storage.session.get('proofrun:activeRun'))['proofrun:activeRun'],
+    )) as Run & {
+      pendingConfirm?: { site?: string };
+    };
+  await expect
+    .poll(async () => (await active())?.pendingConfirm?.site, { timeout: 30_000 })
+    .toBe('lumen.example');
+  expect(blank.url()).toBe('about:blank#task'); // nothing opened before the user agreed
+  await ext.evaluate(() =>
+    chrome.runtime.sendMessage({ type: 'run:confirm', payload: { approve: true } }),
+  );
+  await expect.poll(async () => (await active())?.status, { timeout: 60_000 }).toBe('passed');
+  expect(blank.url()).toContain(`lumen.example:${PORT}`);
+  const settings = await ext.evaluate(
+    async () => (await chrome.storage.local.get('proofrun:settings'))['proofrun:settings'],
+  );
+  expect((settings as { allowedDomains: string[] }).allowedDomains).toContain('lumen.example');
+  await blank.close();
+});
+
+test('the microphone page asks for and confirms access', async () => {
+  const id = new URL(ext.url()).host;
+  const mic = await ctx.newPage();
+  await mic.goto(`chrome-extension://${id}/mic.html`);
+  await expect(mic.getByText('Microphone allowed')).toBeVisible();
 });

@@ -42,6 +42,10 @@ export const settingsSchema = z.object({
   replayCache: z.boolean().default(true),
   /** Say each result aloud when a test or suite finishes, with a voice on this computer. */
   speakResults: z.boolean().default(true),
+  /** Voice commands: plan and run as soon as the user stops speaking (no plan review). */
+  voiceAutoRun: z.boolean().default(true),
+  /** The user agreed to Google's speech service when Chrome cannot transcribe on the computer. */
+  voiceCloudOk: z.boolean().default(false),
   /** Console + network capture through chrome.debugger during runs. */
   captureTelemetry: z.boolean().default(true),
   /** USD per 1M tokens, keyed "provider:model". Empty means "show tokens only". */

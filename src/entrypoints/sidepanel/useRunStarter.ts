@@ -25,9 +25,10 @@ export function usePreflight(tab: ActiveTab | null, allowed: boolean) {
       });
       return false;
     }
-    const ok = opts.navigatingTo
-      ? isUrlAllowed(opts.navigatingTo, settings.allowedDomains)
-      : allowed;
+    // Any tab can start a task: Proofrun asks before it reads or opens a site
+    // that is not allowed. A saved test's start page must already be allowed.
+    void allowed;
+    const ok = opts.navigatingTo ? isUrlAllowed(opts.navigatingTo, settings.allowedDomains) : true;
     if (!tab?.id || !ok) {
       toast({
         tone: 'warn',

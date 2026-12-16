@@ -79,7 +79,10 @@ export interface RunRecord extends RunMeta {
   llmCalls: number;
   /** Page text that tried to instruct the agent. */
   injectionFlags: string[];
-  pendingConfirm?: { step: number; label: string; answer?: boolean };
+  /** site: asking to let the agent use a site that is not on the allowed list. */
+  pendingConfirm?: { step: number; label: string; site?: string; answer?: boolean };
+  /** Sites the user declined during this run; their pages stay hidden from the model. */
+  deniedHosts?: string[];
   explanation?: string;
   /** Element list the model saw last; used by "Explain failure". */
   lastPageText?: string;

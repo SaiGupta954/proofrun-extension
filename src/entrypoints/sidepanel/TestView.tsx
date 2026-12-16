@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
-import { Play, Sparkles } from 'lucide-react';
+import { Loader2, Mic, MicOff, Play, Sparkles } from 'lucide-react';
 import type { Plan } from '@/agent/schemas';
 import { PROVIDERS } from '@/llm/catalog';
 import { EXAMPLE_PROMPTS } from '@/shared/examples';
@@ -10,6 +10,8 @@ import type { ActiveTab } from '@/ui/hooks/useActiveTab';
 import { useComposer } from '@/ui/hooks/useComposer';
 import { useActiveRun, useActiveSuite } from '@/ui/hooks/useRun';
 import { useSettings } from '@/ui/hooks/useSettings';
+import { useVoiceInput } from '@/ui/hooks/useVoiceInput';
+import { cn } from '@/ui/lib/cn';
 import { toast } from '@/ui/hooks/useToast';
 import { ProviderDot } from '@/ui/settings/ProviderSettings';
 import { Hero } from '@/ui/three/Hero';
@@ -33,16 +35,24 @@ export function TestView({ tab, allowed }: { tab: ActiveTab | null; allowed: boo
   const provider = settings.providers[settings.activeProvider];
   const needsKey = PROVIDERS[settings.activeProvider].needsKey && !provider.apiKey;
 
-  const makePlan = async () => {
-    if (!draft.trim()) return inputRef.current?.focus();
+  const makePlan = async (text = draft, runNow = false) => {
+    if (!text.trim()) return inputRef.current?.focus();
     if (!preflight()) return;
     c.set({ stage: 'planning' });
     try {
       const res = await send('run:plan', {
         tabId: tab!.id!,
-        test: draft.trim(),
+        test: text.trim(),
         projectId: c.projectId,
       });
+      // Hands-free voice commands skip plan review and start right away.
+      if (runNow) {
+        const ok = await startRun(text.trim(), res.plan, {
+          usage: res.usage,
+          projectId: c.projectId,
+        });
+        if (ok) return c.set({ stage: 'compose' });
+      }
       // A new plan for an edited draft is no longer the saved test's plan.
       c.set({ plan: res.plan, planUsage: res.usage, stage: 'review' });
     } catch (e) {
@@ -50,6 +60,12 @@ export function TestView({ tab, allowed }: { tab: ActiveTab | null; allowed: boo
       c.set({ stage: 'compose' });
     }
   };
+
+  const voice = useVoiceInput({
+    onText: (text) => c.set({ draft: text, testId: undefined, testName: undefined }),
+    onFinal: (text) => void makePlan(text, settings.voiceAutoRun),
+  });
+  const listening = voice.state === 'listening';
 
   const start = async (test: string, p: Plan, usage?: Usage, testId = c.testId) => {
     const ok = await startRun(test, p, { usage, testId, projectId: c.projectId });
@@ -145,9 +161,12 @@ export function TestView({ tab, allowed }: { tab: ActiveTab | null; allowed: boo
           rows={5}
           value={draft}
           disabled={planning}
+          readOnly={listening}
           onChange={(e) => c.set({ draft: e.target.value })}
           placeholder={
-            'Describe a test in plain English…\n\ne.g. Log in as {{TEST_EMAIL}}, add "Blue T-shirt" to the cart, and check the total is $25.00.'
+            listening
+              ? 'Listening… say a test or a task, e.g. “Open YouTube and search for lo-fi music.”'
+              : 'Describe a test or a task in plain English, or press 🎤 and say it…\n\ne.g. Log in as {{TEST_EMAIL}}, add "Blue T-shirt" to the cart, and check the total is $25.00.'
           }
           className="bg-transparent ring-0 hover:ring-0 focus:ring-0"
         />
@@ -167,6 +186,23 @@ export function TestView({ tab, allowed }: { tab: ActiveTab | null; allowed: boo
             <span className="truncate font-mono text-[11.5px]">{provider.model || 'no model'}</span>
           </button>
           <div className="flex-1" />
+          <Button
+            variant={listening ? 'danger' : 'secondary'}
+            size="icon"
+            disabled={planning}
+            aria-label={listening ? 'Stop listening' : 'Speak a command'}
+            title={listening ? 'Stop listening' : 'Speak a command (then it runs by itself)'}
+            onClick={() => void voice.start()}
+            className={cn(listening && 'animate-pulse')}
+          >
+            {voice.state === 'preparing' ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : listening ? (
+              <MicOff className="size-4" />
+            ) : (
+              <Mic className="size-4" />
+            )}
+          </Button>
           <Button
             variant="primary"
             loading={planning}

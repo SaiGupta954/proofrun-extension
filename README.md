@@ -17,6 +17,8 @@ Proofrun is a Chrome extension (Manifest V3). There is no backend: your tests, r
 - **Evidence.** Screenshots for each step, an optional tab video, console output and failed network requests (through the Chrome debugger), and token and cost estimates.
 - **Library.** Save tests into projects, group them into suites, and re-run either with one click. Each test keeps its run history.
 - **Replay and self-healing.** A saved test that passes is cached. Later runs replay its steps without calling the model, finding elements again by role, name and position. If the page has changed, the AI takes over from that step and refreshes the cache. Checks are always re-verified against the live page, and a failing run never replaces a good cache.
+- **Voice commands.** Press 🎤 in the side panel and say a test or a task ("Open YouTube and search for lo-fi music"). Proofrun plans it and starts by itself. Speech is turned into text on your computer when Chrome supports it; otherwise Proofrun asks once before using Chrome's online speech service.
+- **Tasks on any site, with your say-so.** The agent can start from an empty tab and open the sites a task names. Before it reads or opens a site that is not on your allowed list, it asks you in the panel; a page you decline stays hidden from the model.
 - **Spoken results.** When a test or suite finishes, Proofrun says the verdict out loud with a voice on your computer. Secrets are never read out.
 - **Reports.** Export HTML, Markdown or JSON, or copy a ready-made GitHub issue.
 - **Any model.** Anthropic, OpenAI, Gemini or a local Ollama model, behind one interface, each with a "Test connection" button.
@@ -80,7 +82,7 @@ You can change models in Settings. A vision-capable model also receives a screen
 - **Payment and identity fields** (card number, CVV, SSN) are blocked, except on localhost with a known test card number such as 4242 4242 4242 4242.
 - **Destructive clicks** such as Delete, Pay or Unsubscribe on non-localhost sites need your confirmation.
 - **Page text is treated as data.** Instructions embedded in a page are ignored and flagged in the run.
-- **Allowed domains** default to `localhost`, `127.0.0.1`, `*.test` and `*.local`. Other sites need to be added, and Proofrun warns you before running against something that looks like production.
+- **Allowed domains** default to `localhost`, `127.0.0.1`, `*.test` and `*.local`. For any other site, Proofrun pauses and asks before the agent reads or opens it; saying yes adds the site to your list, and saying no keeps its pages hidden from the model. Proofrun also warns you about anything that looks like production.
 - **No analytics, no backend.** Runs, screenshots and videos live in IndexedDB on your machine.
 
 Proofrun drives a real browser with your sessions, so point it at test environments and test accounts.
@@ -109,7 +111,7 @@ pnpm lint && pnpm typecheck
 pnpm zip            # a store-ready zip
 ```
 
-The end-to-end tests load the built extension into Chromium. They start the demo shop on port 4173 and a scripted stand-in for the Ollama API, which reads each page and reports what it actually sees. They cover a passing run, a replay with zero model calls, a switched-on bug failing with the real value, a JavaScript error failing the "no errors" check, and a login secret that never reaches the model. Run `pnpm exec playwright install chromium` once, or set `PROOFRUN_CHROMIUM` to an existing Chromium binary.
+The end-to-end tests load the built extension into Chromium. They start their own demo shop on port 4174 and a scripted stand-in for the Ollama API, which reads each page and reports what it actually sees. They cover a passing run, a replay with zero model calls, a switched-on bug failing with the real value, a JavaScript error failing the "no errors" check, and a login secret that never reaches the model. Run `pnpm exec playwright install chromium` once, or set `PROOFRUN_CHROMIUM` to an existing Chromium binary.
 
 Project layout:
 

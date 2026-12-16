@@ -34,6 +34,18 @@ const check = (p, description, expected, re) => {
 
 /** Scripts, picked by a phrase from the test text. */
 const SCRIPTS = {
+  'Open the Lumen shop': [
+    // The address comes from the plan step ("Open http://lumen.example:PORT").
+    (p) =>
+      act('The tab is empty: open the shop.', {
+        type: 'navigate',
+        url: `${p.match(/Open (http:\/\/lumen\.example:\d+)/)?.[1]}/#/shop`,
+      }),
+    (p) =>
+      find(p, /^Add Blue T-shirt to cart$/)
+        ? act('The shop is open.', { type: 'done', summary: 'Opened the Lumen shop.' })
+        : act('The shop did not open.', { type: 'fail', reason: 'The shop page is not showing.' }),
+  ],
   'shop welcomes the user by name': [
     (p) =>
       act('Fill in the email.', {
