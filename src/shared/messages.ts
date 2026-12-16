@@ -1,9 +1,12 @@
+import type { ActResult, BrowserAction } from './actions';
+import type { ControlStatus } from './control';
+import type { Observation } from './dom';
 import type { ProviderId } from './settings';
 
 /**
- * Typed request/response bus between extension contexts. Every message type
- * maps to a request payload and a response payload; handlers live in the
- * background service worker.
+ * Typed request/response buses between extension contexts.
+ * - MessageMap: handled by the background service worker (send()).
+ * - ContentMessageMap: handled by the content script in a tab (sendToTab()).
  */
 export interface TestConnectionResult {
   ok: boolean;
@@ -19,38 +22,89 @@ export interface MessageMap {
     res: TestConnectionResult;
   };
   'ui:openReport': { req: { runId?: string }; res: void };
+  'debug:observe': { req: { tabId: number }; res: Observation };
+  'debug:screenshot': { req: { tabId: number }; res: string };
+  'debug:act': { req: { tabId: number; action: BrowserAction }; res: ActResult };
+  'debug:highlight': { req: { tabId: number; ref: string }; res: boolean };
+  'debug:session': { req: { tabId: number; on: boolean }; res: void };
+  /** From the in-page control bar or the side panel. */
+  'control:set': { req: { status: ControlStatus }; res: void };
 }
 
-export type MessageType = keyof MessageMap;
-export type Envelope<K extends MessageType = MessageType> = {
-  type: K;
-  payload: MessageMap[K]['req'];
-};
-type Reply<K extends MessageType> =
-  { ok: true; data: MessageMap[K]['res'] } | { ok: false; error: string };
+export interface BarState {
+  visible: boolean;
+  status?: ControlStatus;
+  label?: string;
+  step?: number;
+  maxSteps?: number;
+}
 
-export async function send<K extends MessageType>(
-  type: K,
-  payload: MessageMap[K]['req'],
-): Promise<MessageMap[K]['res']> {
-  const reply = (await chrome.runtime.sendMessage({ type, payload } satisfies Envelope<K>)) as
-    Reply<K> | undefined;
+export interface ContentMessageMap {
+  'dom:ping': { req: void; res: true };
+  'dom:observe': { req: { maxElements?: number }; res: Observation };
+  /** prepare=true: validate, scroll, highlight and focus only; return the point for trusted input. */
+  'dom:act': { req: { action: BrowserAction; label?: string; prepare?: boolean }; res: ActResult };
+  'dom:highlight': { req: { ref: string; label?: string }; res: boolean };
+  'dom:settle': { req: { timeoutMs?: number }; res: void };
+  'overlay:bar': { req: BarState; res: void };
+  'overlay:ripple': { req: { x: number; y: number }; res: void };
+  'overlay:clear': { req: void; res: void };
+  'overlay:visibility': { req: { hidden: boolean }; res: void };
+}
+
+type AnyMap<M> = { [K in keyof M]: { req: unknown; res: unknown } };
+type Envelope = { type: string; payload: unknown };
+type Reply<T> = { ok: true; data: T } | { ok: false; error: string };
+
+function unwrap<T>(type: string, reply: Reply<T> | undefined): T {
   if (!reply) throw new Error(`No handler responded to ${type}`);
   if (!reply.ok) throw new Error(reply.error);
   return reply.data;
 }
 
-export type Handlers = {
-  [K in MessageType]?: (
-    payload: MessageMap[K]['req'],
+export async function send<K extends keyof MessageMap>(
+  type: K,
+  payload: MessageMap[K]['req'],
+): Promise<MessageMap[K]['res']> {
+  return unwrap(
+    type,
+    (await chrome.runtime.sendMessage({ type, payload })) as Reply<MessageMap[K]['res']>,
+  );
+}
+
+export async function sendToTab<K extends keyof ContentMessageMap>(
+  tabId: number,
+  type: K,
+  payload: ContentMessageMap[K]['req'],
+): Promise<ContentMessageMap[K]['res']> {
+  return unwrap(
+    type,
+    (await chrome.tabs.sendMessage(tabId, { type, payload }, { frameId: 0 })) as Reply<
+      ContentMessageMap[K]['res']
+    >,
+  );
+}
+
+export type Handlers<M extends AnyMap<M>> = {
+  [K in keyof M]?: (
+    payload: M[K]['req'],
     sender: chrome.runtime.MessageSender,
-  ) => Promise<MessageMap[K]['res']> | MessageMap[K]['res'];
+  ) => Promise<M[K]['res']> | M[K]['res'];
 };
 
-export function registerHandlers(handlers: Handlers): void {
-  chrome.runtime.onMessage.addListener((msg: Envelope, sender, sendResponse) => {
-    const handler = handlers[msg?.type] as
-      ((p: unknown, s: chrome.runtime.MessageSender) => unknown) | undefined;
+/** Registers handlers for one bus; messages of other types are left for other listeners. */
+export function registerHandlers<M extends AnyMap<M>>(handlers: Handlers<M>): () => void {
+  const listener = (
+    msg: Envelope,
+    sender: chrome.runtime.MessageSender,
+    sendResponse: (r: unknown) => void,
+  ) => {
+    const handler = (
+      handlers as Record<
+        string,
+        ((p: unknown, s: chrome.runtime.MessageSender) => unknown) | undefined
+      >
+    )[msg?.type];
     if (!handler) return false;
     Promise.resolve()
       .then(() => handler(msg.payload, sender))
@@ -60,5 +114,7 @@ export function registerHandlers(handlers: Handlers): void {
           sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
       );
     return true; // keep the channel open for the async reply
-  });
+  };
+  chrome.runtime.onMessage.addListener(listener);
+  return () => chrome.runtime.onMessage.removeListener(listener);
 }

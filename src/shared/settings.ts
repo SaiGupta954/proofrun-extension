@@ -37,6 +37,8 @@ export const settingsSchema = z.object({
   allowedDomains: z.array(z.string()).default(DEFAULT_ALLOWED_DOMAINS),
   maxSteps: z.number().int().min(5).max(200).default(40),
   recordVideo: z.boolean().default(false),
+  /** 'debugger' sends trusted input through chrome.debugger (shows Chrome's debugging banner). */
+  inputMode: z.enum(['dom', 'debugger']).default('dom'),
   onboarded: z.boolean().default(false),
 });
 export type Settings = z.infer<typeof settingsSchema>;

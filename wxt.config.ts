@@ -1,8 +1,9 @@
 import { defineConfig } from 'wxt';
 import tailwindcss from '@tailwindcss/vite';
 
-// Permissions grow phase by phase. Phase 1 only needs settings storage,
-// the side panel, and network access to the model providers.
+// <all_urls> is needed to inject the observer and take screenshots on the
+// sites you test, and to call model providers. The agent itself only ever acts
+// on domains in your allow list (checked before every action).
 export default defineConfig({
   srcDir: 'src',
   modules: ['@wxt-dev/module-react'],
@@ -10,14 +11,8 @@ export default defineConfig({
   manifest: {
     name: 'Proofrun',
     description: 'AI QA tester: describe a test in plain English and watch it run in your tab.',
-    permissions: ['storage', 'sidePanel', 'tabs'],
-    host_permissions: [
-      'https://api.anthropic.com/*',
-      'https://api.openai.com/*',
-      'https://generativelanguage.googleapis.com/*',
-      'http://localhost:11434/*',
-      'http://127.0.0.1:11434/*',
-    ],
+    permissions: ['storage', 'sidePanel', 'tabs', 'scripting', 'debugger'],
+    host_permissions: ['<all_urls>'],
     action: { default_title: 'Open Proofrun' },
     commands: {
       _execute_action: {
