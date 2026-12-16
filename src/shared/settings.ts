@@ -40,6 +40,8 @@ export const settingsSchema = z.object({
   recordVideo: z.boolean().default(false),
   /** Replay a saved test's last passing steps without the model; the AI takes over on any mismatch. */
   replayCache: z.boolean().default(true),
+  /** Say each result aloud when a test or suite finishes, with a voice on this computer. */
+  speakResults: z.boolean().default(true),
   /** Console + network capture through chrome.debugger during runs. */
   captureTelemetry: z.boolean().default(true),
   /** USD per 1M tokens, keyed "provider:model". Empty means "show tokens only". */

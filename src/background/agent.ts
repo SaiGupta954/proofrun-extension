@@ -25,6 +25,7 @@ import {
 } from '@/shared/run';
 import { loadSecrets, makeMasker, maskDeep, substitute } from '@/shared/secrets';
 import { loadSettings, type Settings } from '@/shared/settings';
+import { runSentence, say } from '@/shared/voice';
 import { isSeriousNetwork, issuesForModel, formatConsole, formatNetwork } from '@/shared/telemetry';
 import { runAction } from './executor';
 import { replayNext } from './replay';
@@ -598,10 +599,21 @@ async function finish(run: RunRecord, status: RunStatus, reason?: string) {
   // A passing run of a saved test becomes (or refreshes) its replay cache.
   if (status === 'passed' && run.testId) await updateReplayCache(run).catch(() => {});
   await setControl(IDLE);
+  // Suites speak once, at the end; a single run speaks its own result.
+  if (!run.suiteRunId) void announce(runSentence(run));
   try {
     await onRunFinished?.(run);
   } catch (err) {
     console.warn('[proofrun] run-finished hook failed', err);
+  }
+}
+
+/** Speaks a result when the user turned that on. Never throws. */
+export async function announce(text: string): Promise<void> {
+  try {
+    if ((await loadSettings()).speakResults) await say(text);
+  } catch (err) {
+    console.warn('[proofrun] could not speak the result', err);
   }
 }
 

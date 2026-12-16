@@ -1,7 +1,8 @@
 import { getTest, saveSuiteRun, type SuiteRun } from '@/shared/library';
 import { getActiveRun, setActiveRun, type RunRecord } from '@/shared/run';
 import { getActiveSuite, setActiveSuite } from '@/shared/suite';
-import { setRunFinishedHook, startRun } from './agent';
+import { suiteSentence } from '@/shared/voice';
+import { announce, setRunFinishedHook, startRun } from './agent';
 import { updateStatus } from './control';
 import { ensureAllowed } from './tabs';
 
@@ -114,6 +115,7 @@ async function finalize(suite: SuiteRun) {
   suite.endedAt = Date.now();
   await setActiveSuite(suite);
   await saveSuiteRun(suite).catch(() => {});
+  void announce(suiteSentence(suite));
 }
 
 export async function stopSuite(): Promise<void> {

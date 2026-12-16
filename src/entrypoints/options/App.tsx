@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { Button, Card, Field, Input, Logo, Segmented, Switch } from '@/ui/components';
 import { pricingKey } from '@/shared/cost';
+import { say } from '@/shared/voice';
 import { useSettings } from '@/ui/hooks/useSettings';
 import { toast } from '@/ui/hooks/useToast';
 import { DomainsEditor } from '@/ui/settings/DomainsEditor';
@@ -263,6 +264,37 @@ export function App() {
                   label="Replay saved tests from cache"
                   checked={settings.replayCache}
                   onChange={(v) => void update({ replayCache: v })}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="font-medium">Read results aloud</div>
+                  <div className="text-muted text-[12px]">
+                    When a test or suite finishes, Proofrun says the verdict and what went wrong,
+                    using a voice on this computer. Secrets are never read out.{' '}
+                    <button
+                      type="button"
+                      className="text-accent underline-offset-2 hover:underline"
+                      onClick={async () => {
+                        const ok = await say(
+                          'Login works: failed. A welcome message is shown. Saw: Invalid email or password.',
+                        );
+                        if (!ok)
+                          toast({
+                            tone: 'warn',
+                            title: 'No local voice found',
+                            body: 'Add a voice in System Settings → Accessibility → Spoken Content.',
+                          });
+                      }}
+                    >
+                      Play a sample
+                    </button>
+                  </div>
+                </div>
+                <Switch
+                  label="Read results aloud"
+                  checked={settings.speakResults}
+                  onChange={(v) => void update({ speakResults: v })}
                 />
               </div>
               <PricingField />

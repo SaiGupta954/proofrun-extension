@@ -44,7 +44,9 @@ vi.mock('@/shared/library', () => ({
 let hook: ((r: RunRecord) => Promise<void>) | null = null;
 const started: { test: string; meta: { testId: string; suiteRunId: string; startUrl?: string } }[] =
   [];
+const spoken: string[] = [];
 vi.mock('./agent', () => ({
+  announce: async (text: string) => void spoken.push(text),
   setRunFinishedHook: (fn: typeof hook) => (hook = fn),
   startRun: async (
     _tab: number,
