@@ -92,9 +92,23 @@ function Main() {
                 <ShieldCheck className="size-3" /> Allowed
               </Badge>
             ) : (
-              <Badge tone="neutral">
-                <ShieldOff className="size-3" /> Asks first
-              </Badge>
+              <button
+                type="button"
+                title="Not on your allowed list: tasks start in a new tab and this page is never read. Click to let Proofrun use this site."
+                className="bg-surface-2 text-muted hover:text-fg ring-line inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-[11px] ring-1"
+                onClick={() => {
+                  const host = new URL(url).hostname;
+                  if (
+                    !confirm(
+                      `Let Proofrun read and act on ${host}?\n\nIt is added to your allowed sites (Settings → Safety).`,
+                    )
+                  )
+                    return;
+                  void update({ allowedDomains: [...settings.allowedDomains, host] });
+                }}
+              >
+                <ShieldOff className="size-3" /> Allow site
+              </button>
             )
           ) : (
             <Badge tone="neutral">Not a web page</Badge>

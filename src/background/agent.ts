@@ -9,7 +9,7 @@ import { isUrlAllowed } from '@/shared/domains';
 import { getControl, IDLE, setControl } from '@/shared/control';
 import { getMedia, putScreenshot, saveRun } from '@/shared/db';
 import { describeAction } from '@/shared/describe';
-import { formatObservation, type Observation } from '@/shared/dom';
+import { fitObservation, formatObservation, type Observation } from '@/shared/dom';
 import { fingerprint } from '@/shared/fingerprint';
 import { getTest, updateReplayCache, validCache } from '@/shared/library';
 import { cacheKey } from '@/shared/replay';
@@ -61,6 +61,24 @@ function providerConfig(settings: Settings, run: Pick<RunRecord, 'provider' | 'm
   return { ...settings.providers[run.provider], model: run.model };
 }
 
+/** Page text budgets (about 3.5 characters per token). Ollama runs with an 8k-token context. */
+const LOCAL_PAGE_CHARS = 12_000;
+const CLOUD_PAGE_CHARS = 60_000;
+
+/** Fingerprints of the last few decisions (action + page), to notice a model going in circles. */
+let recentSigs: string[] = [];
+
+/** True when most of the quote's words appear together in one element of the page. */
+export function isQuotedFromPage(quote: string, obs: Observation): boolean {
+  const words = (t: string) => t.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [];
+  const q = [...new Set(words(quote))];
+  if (q.length < 2) return false;
+  return obs.elements.some((e) => {
+    const have = new Set(words(`${e.name} ${e.value ?? ''}`));
+    return q.filter((w) => have.has(w)).length / q.length >= 0.7;
+  });
+}
+
 /** Masks secret values for the current run (set when the loop starts). */
 let mask: (s: string) => string = (t) => t;
 
@@ -90,12 +108,32 @@ export async function startRun(
   const existing = await getActiveRun();
   if (existing?.status === 'running') throw new Error('A test is already running. Stop it first.');
   const settings = await loadSettings();
-  // Any tab may start a run: pages that are not allowed stay hidden from the
-  // model until the user allows their site (asked during the run).
+  // Any tab may start a run, but only an allowed page is used as it is.
   const tab = await chrome.tabs.get(tabId);
   const provider = settings.activeProvider;
   const model = settings.providers[provider].model;
   if (!model) throw new Error('Choose a model in Settings first.');
+
+  const here = tab.url ?? '';
+  const startable = /^https?:/.test(here) && isUrlAllowed(here, settings.allowedDomains);
+  if (!startable) {
+    if (/^(chrome:\/\/newtab\/?|chrome:\/\/new-tab-page\/?|about:blank(#.*)?)?$/.test(here)) {
+      // An empty tab cannot be debugged or read as it is: start it blank.
+      await chrome.tabs.update(tabId, { url: 'about:blank' });
+    } else {
+      // The user's page is on a site they have not allowed (their inbox, say):
+      // leave it alone and unread, and work in a new tab next to it.
+      const fresh = await chrome.tabs.create({
+        url: 'about:blank',
+        active: true,
+        windowId: tab.windowId,
+        index: tab.index + 1,
+      });
+      tabId = fresh.id!;
+      streamId = undefined; // the video stream belonged to the other tab
+    }
+    await waitForLoad(tabId, 3000).catch(() => {});
+  }
 
   const run: RunRecord = {
     ...meta,
@@ -103,12 +141,14 @@ export async function startRun(
     test,
     plan,
     tabId,
-    startUrl: tab.url ?? '',
+    // The address of a page the agent may not read is not recorded either.
+    startUrl: startable ? here : '',
     status: 'running',
     startedAt: Date.now(),
     provider,
     model,
-    vision: supportsVision(provider, model),
+    // Local models read screenshots slowly (about 30 s each), so they are opt-in there.
+    vision: supportsVision(provider, model) && (provider !== 'ollama' || settings.localScreenshots),
     maxSteps: settings.maxSteps,
     steps: [],
     assertions: [],
@@ -119,11 +159,6 @@ export async function startRun(
     network: [],
     telemetry: settings.captureTelemetry ? 'on' : 'off',
   };
-  // Chrome's own pages (new tab, settings) cannot be debugged or read: start blank.
-  if (!/^https?:|^about:blank/.test(tab.url ?? '')) {
-    await chrome.tabs.update(tabId, { url: 'about:blank' });
-    await waitForLoad(tabId, 3000).catch(() => {});
-  }
   if (settings.captureTelemetry) {
     try {
       await startTelemetry(tabId);
@@ -237,6 +272,7 @@ async function runLoop(): Promise<void> {
   const first = await getActiveRun();
   const secrets = await loadSecrets(first?.projectId);
   mask = makeMasker(secrets);
+  recentSigs = [];
   const secretValues = Object.values(secrets).filter((v) => v.length >= 3);
   for (;;) {
     let run = await getActiveRun();
@@ -262,7 +298,11 @@ async function runLoop(): Promise<void> {
     let shot: Awaited<ReturnType<typeof captureShot>> | undefined;
     if (access.readable) {
       await ensureInjected(run.tabId);
-      obs = maskDeep(await sendToTab(run.tabId, 'dom:observe', {}), mask);
+      // Local models have a small context; big pages are trimmed to fit it.
+      obs = fitObservation(
+        maskDeep(await sendToTab(run.tabId, 'dom:observe', {}), mask),
+        run.provider === 'ollama' ? LOCAL_PAGE_CHARS : CLOUD_PAGE_CHARS,
+      );
       try {
         shot = await captureShot(run.tabId, 1024, secretValues);
       } catch {
@@ -372,8 +412,10 @@ async function runLoop(): Promise<void> {
         .map((r) => obs.elements.find((e) => e.ref === r))
         .filter((e) => !!e)
         .map((e) => fingerprint(e, obs));
-    if (decision.pageInstructions?.trim())
-      run.injectionFlags.push(decision.pageInstructions.trim());
+    // Small models fill this field with filler or their own plan. Only text that
+    // really is on the page counts as the page trying to instruct the agent.
+    const quoted = decision.pageInstructions?.trim() ?? '';
+    if (quoted && isQuotedFromPage(quoted, obs)) run.injectionFlags.push(quoted);
 
     // A stop pressed while the model was thinking wins over its answer.
     const after = await getControl();
@@ -385,8 +427,29 @@ async function runLoop(): Promise<void> {
     }
 
     // ACT
+    // Weak models can loop instead of finishing. The same step on the same,
+    // unchanged page is no progress: settle the run instead of burning steps.
+    const sig = JSON.stringify([action, obs.url, run.lastPageText]);
+    const repeats = recentSigs.filter((x) => x === sig).length;
+    recentSigs = [...recentSigs.slice(-3), sig];
     if (action.type === 'assert') {
+      const checked = assertionStatus(run);
+      const allChecked = checked.length > 0 && checked.every((c) => c.status !== 'pending');
+      if (repeats >= 1 && allChecked) {
+        // It is re-stating a check that is already recorded: the test is over.
+        current.label = 'Done';
+        current.status = 'ok';
+        current.message = 'Every check is recorded, so Proofrun finished the run.';
+        current.endedAt = Date.now();
+        run.summary ??= 'All planned checks were recorded.';
+        return finishWithVerdict(run);
+      }
       recordAssertion(run, action, obs, current);
+    } else if (repeats >= 2 && action.type !== 'done' && action.type !== 'fail') {
+      current.status = 'failed';
+      current.message = 'The model chose this same step three times and the page did not change.';
+      current.endedAt = Date.now();
+      return finish(run, 'failed', 'The model kept repeating the same step without progress.');
     } else if (action.type === 'done') {
       current.status = 'ok';
       current.message = action.summary;

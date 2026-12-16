@@ -65,3 +65,35 @@ export function formatObservation(o: Observation): string {
   ];
   return lines.filter(Boolean).join('\n');
 }
+
+/**
+ * Trims an observation so its text fits a model's context. Keeps on-screen
+ * controls first, then on-screen text, then off-screen controls, in page order,
+ * and shortens very long names. Refs of dropped elements simply are not shown.
+ */
+export function fitObservation(o: Observation, maxChars: number, maxName = 160): Observation {
+  const short = (e: ElementInfo): ElementInfo =>
+    e.name.length > maxName ? { ...e, name: `${e.name.slice(0, maxName - 1)}…` } : e;
+  const els = o.elements.map(short);
+  const size = (e: ElementInfo) => formatElement(e).length + 1;
+  if (els.reduce((n, e) => n + size(e), 0) <= maxChars) return { ...o, elements: els };
+  const rank = (e: ElementInfo) =>
+    !e.offscreen && e.kind === 'interactive'
+      ? 0
+      : !e.offscreen
+        ? 1
+        : e.kind === 'interactive'
+          ? 2
+          : 3;
+  const keep = new Set<ElementInfo>();
+  let used = 0;
+  for (const r of [0, 1, 2, 3])
+    for (const e of els) {
+      if (rank(e) !== r) continue;
+      const n = size(e);
+      if (used + n > maxChars) continue;
+      used += n;
+      keep.add(e);
+    }
+  return { ...o, elements: els.filter((e) => keep.has(e)), truncated: true };
+}

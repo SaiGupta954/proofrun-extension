@@ -208,6 +208,9 @@ const ollamaHint = (status: number) =>
       ? 'Is Ollama running? Try `ollama serve`.'
       : undefined;
 
+/** Tokens of context requested from Ollama: system prompt + history + a trimmed page. */
+export const OLLAMA_CONTEXT = 8192;
+
 export const ollama: Transport = {
   id: 'ollama',
   testConnection: (cfg) =>
@@ -228,7 +231,10 @@ export const ollama: Transport = {
       model: requireModel(cfg),
       stream: false,
       ...(req.json ? { format: 'json' } : {}),
-      options: { num_predict: req.maxTokens },
+      // Ollama's default context (4k tokens) is too small for a page; keep the
+      // model loaded between steps so each one does not pay the load time again.
+      keep_alive: '30m',
+      options: { num_predict: req.maxTokens, num_ctx: OLLAMA_CONTEXT },
       messages: [{ role: 'system', content: req.system }, ...req.messages.map(toOllama)],
     };
     try {

@@ -18,7 +18,7 @@ Proofrun is a Chrome extension (Manifest V3). There is no backend: your tests, r
 - **Library.** Save tests into projects, group them into suites, and re-run either with one click. Each test keeps its run history.
 - **Replay and self-healing.** A saved test that passes is cached. Later runs replay its steps without calling the model, finding elements again by role, name and position. If the page has changed, the AI takes over from that step and refreshes the cache. Checks are always re-verified against the live page, and a failing run never replaces a good cache.
 - **Voice commands.** Press 🎤 in the side panel and say a test or a task ("Open YouTube and search for lo-fi music"). Proofrun plans it and starts by itself. Speech is turned into text on your computer when Chrome supports it; otherwise Proofrun asks once before using Chrome's online speech service.
-- **Tasks on any site, with your say-so.** The agent can start from an empty tab and open the sites a task names. Before it reads or opens a site that is not on your allowed list, it asks you in the panel; a page you decline stays hidden from the model.
+- **Tasks on any site, with your say-so.** The agent can start from an empty tab and open the sites a task names. Started from a page on a site you have not allowed (your inbox, say), it works in a new tab and never reads that page. Before it reads or opens a site that is not on your allowed list, it asks you in the panel; a page you decline stays hidden from the model.
 - **Spoken results.** When a test or suite finishes, Proofrun says the verdict out loud with a voice on your computer. Secrets are never read out.
 - **Reports.** Export HTML, Markdown or JSON, or copy a ready-made GitHub issue.
 - **Any model.** Anthropic, OpenAI, Gemini or a local Ollama model, behind one interface, each with a "Test connection" button.
@@ -73,7 +73,9 @@ You can also start with bugs already on: `BUGS=wrong-total,checkout-500 pnpm dem
 | Gemini    | `gemini-2.5-flash`  |                                                                                          |
 | Ollama    | `qwen2.5vl:7b`      | Local. Start it with `OLLAMA_ORIGINS=chrome-extension://*` so the extension may call it. |
 
-You can change models in Settings. A vision-capable model also receives a screenshot each step; text-only models get the element list alone.
+You can change models in Settings. A cloud vision model also receives a screenshot each step. Local Ollama models get the element list alone by default, because reading a screenshot can add 30 seconds or more per step on a laptop; turn on **Send screenshots to local models** in Settings to change that. Big pages are trimmed to fit the local model's context (Proofrun asks Ollama for 8k tokens).
+
+On an M3 MacBook with 16 GB, `qwen2.5vl:7b` runs the demo Login test in about 100 seconds (roughly 10–30 seconds per step). Smaller models such as `llama3.2` answer faster but did not complete it in our testing.
 
 ## Security and privacy
 

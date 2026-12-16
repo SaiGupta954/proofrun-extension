@@ -269,6 +269,21 @@ export function App() {
               </div>
               <div className="flex items-center justify-between gap-4">
                 <div>
+                  <div className="font-medium">Send screenshots to local models</div>
+                  <div className="text-muted text-[12px]">
+                    Off (faster): a local Ollama model gets the list of buttons, fields and text on
+                    the page. On: it also gets a screenshot each step, which can add 30 seconds or
+                    more per step on a laptop. Cloud models always get screenshots.
+                  </div>
+                </div>
+                <Switch
+                  label="Send screenshots to local models"
+                  checked={settings.localScreenshots}
+                  onChange={(v) => void update({ localScreenshots: v })}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <div>
                   <div className="font-medium">Read results aloud</div>
                   <div className="text-muted text-[12px]">
                     When a test or suite finishes, Proofrun says the verdict and what went wrong,

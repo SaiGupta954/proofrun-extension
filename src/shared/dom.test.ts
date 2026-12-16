@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { formatElement, formatObservation, type ElementInfo } from './dom';
+import {
+  fitObservation,
+  formatElement,
+  formatObservation,
+  type ElementInfo,
+  type Observation,
+} from './dom';
 
 const rect = { x: 0, y: 0, w: 10, h: 10 };
 
@@ -64,5 +70,50 @@ describe('observation formatting', () => {
     expect(text).toContain('URL: http://localhost:3000/');
     expect(text).toContain('[e1] button "Buy"');
     expect(text).toContain('more elements not shown');
+  });
+});
+
+describe('fitObservation', () => {
+  const el = (ref: string, over: Partial<ElementInfo> = {}): ElementInfo => ({
+    ref,
+    kind: 'text',
+    role: 'text',
+    name: `Item ${ref} `.repeat(4).trim(),
+    tag: 'p',
+    rect,
+    ...over,
+  });
+  const obs = (elements: ElementInfo[]): Observation => ({
+    url: 'u',
+    title: 't',
+    viewport: { w: 1, h: 1 },
+    scroll: { y: 0, maxY: 0 },
+    elements,
+    truncated: false,
+    tookMs: 0,
+  });
+
+  it('leaves a page that fits untouched', () => {
+    const o = obs([el('e1'), el('e2')]);
+    expect(fitObservation(o, 10_000)).toEqual(o);
+  });
+
+  it('keeps on-screen controls first, in page order, and marks the cut', () => {
+    const o = obs([
+      el('e1'),
+      el('e2', { kind: 'interactive', role: 'button', offscreen: true }),
+      el('e3'),
+      el('e4', { kind: 'interactive', role: 'button' }),
+      el('e5', { offscreen: true }),
+    ]);
+    const one = formatElement(o.elements[3]!).length + 1;
+    const fitted = fitObservation(o, one * 2 + 4);
+    expect(fitted.truncated).toBe(true);
+    expect(fitted.elements.map((e) => e.ref)).toEqual(['e1', 'e4']);
+  });
+
+  it('shortens very long names', () => {
+    const o = obs([el('e1', { name: 'x'.repeat(500) })]);
+    expect(fitObservation(o, 10_000).elements[0]!.name).toHaveLength(160);
   });
 });

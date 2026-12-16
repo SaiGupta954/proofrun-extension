@@ -41,6 +41,8 @@ export const settingsSchema = z.object({
   /** Replay a saved test's last passing steps without the model; the AI takes over on any mismatch. */
   replayCache: z.boolean().default(true),
   /** Say each result aloud when a test or suite finishes, with a voice on this computer. */
+  /** Send screenshots to local (Ollama) vision models too. Off: much faster, element list only. */
+  localScreenshots: z.boolean().default(false),
   speakResults: z.boolean().default(true),
   /** Voice commands: plan and run as soon as the user stops speaking (no plan review). */
   voiceAutoRun: z.boolean().default(true),

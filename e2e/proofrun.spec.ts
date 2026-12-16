@@ -256,7 +256,7 @@ test('a plain task from an empty tab: asks before opening a new site, then goes 
   await expect
     .poll(async () => (await active())?.pendingConfirm?.site, { timeout: 30_000 })
     .toBe('lumen.example');
-  expect(blank.url()).toBe('about:blank#task'); // nothing opened before the user agreed
+  expect(blank.url()).toMatch(/^about:blank/); // nothing opened before the user agreed
   await ext.evaluate(() =>
     chrome.runtime.sendMessage({ type: 'run:confirm', payload: { approve: true } }),
   );
