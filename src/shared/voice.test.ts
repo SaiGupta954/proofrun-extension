@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SuiteRun } from './library';
 import type { RunRecord } from './run';
-import { runSentence, speakable, suiteSentence } from './voice';
+import { pickVoice, runSentence, speakable, suiteSentence } from './voice';
 
 const assertion = (description: string, pass: boolean, actual: string, planIndex = 0) => ({
   planIndex,
@@ -94,5 +94,15 @@ describe('spoken results', () => {
     expect(suiteSentence({ ...suite, status: 'passed', items: [suite.items[0]!] })).toBe(
       'Suite Demo smoke: all 1 test passed.',
     );
+  });
+
+  it('picks a clear local voice, never a novelty or online one', () => {
+    const v = (voiceName: string, lang = 'en-US', remote = false) => ({ voiceName, lang, remote });
+    expect(
+      pickVoice([v('Bad News'), v('Bells'), v('Google US English', 'en-US', true), v('Samantha')]),
+    ).toBe('Samantha');
+    expect(pickVoice([v('Boing'), v('Zoe (Premium)')])).toBe('Zoe (Premium)');
+    expect(pickVoice([v('Google US English', 'en-US', true)])).toBeNull();
+    expect(pickVoice([v('Daniel', 'en-GB'), v('Alex')], 'en-GB')).toBe('Daniel');
   });
 });

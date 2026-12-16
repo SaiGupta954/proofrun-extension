@@ -72,23 +72,44 @@ export function suiteSentence(suite: SuiteRun): string {
   );
 }
 
-/** A voice that runs on this computer, preferring English. */
-async function localVoice(): Promise<string | undefined | null> {
-  const voices = await chrome.tts.getVoices();
-  const local = voices.filter((v) => !v.remote && v.voiceName);
+/** macOS novelty voices: fun, but not for reading test results. */
+const NOVELTY =
+  /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox|Junior|Ralph|Fred|Kathy|Deranged|Hysterical|Pipe Organ)\b/i;
+/** Clear everyday voices, best first. */
+const PREFERRED = [
+  'Samantha',
+  'Alex',
+  'Ava',
+  'Allison',
+  'Susan',
+  'Tom',
+  'Daniel',
+  'Karen',
+  'Moira',
+];
+
+/** A clear voice that runs on this computer, preferring the user's language. */
+export function pickVoice(
+  voices: { voiceName?: string; lang?: string; remote?: boolean }[],
+  language = 'en-US',
+): string | null {
+  const local = voices.filter((v) => !v.remote && v.voiceName && !NOVELTY.test(v.voiceName));
   if (!local.length) return null;
-  const lang = (navigator.language || 'en-US').toLowerCase();
-  const pick =
-    local.find((v) => v.lang?.toLowerCase() === lang) ??
-    local.find((v) => v.lang?.toLowerCase().startsWith('en')) ??
-    local[0];
-  return pick?.voiceName;
+  const lang = language.toLowerCase();
+  const sameLang = local.filter((v) => v.lang?.toLowerCase() === lang);
+  const english = local.filter((v) => v.lang?.toLowerCase().startsWith('en'));
+  for (const pool of [sameLang, english, local])
+    for (const name of PREFERRED) {
+      const v = pool.find((x) => x.voiceName!.startsWith(name));
+      if (v) return v.voiceName!;
+    }
+  return (sameLang[0] ?? english[0] ?? local[0])!.voiceName!;
 }
 
 /** Says the text with a local voice. Resolves false when no local voice exists. */
 export async function say(text: string): Promise<boolean> {
   if (!text || !chrome.tts) return false;
-  const voiceName = await localVoice();
+  const voiceName = pickVoice(await chrome.tts.getVoices(), navigator.language || 'en-US');
   if (voiceName === null) return false;
   chrome.tts.stop();
   chrome.tts.speak(text, { voiceName, rate: 1.05, enqueue: false });
