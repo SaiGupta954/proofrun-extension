@@ -17,12 +17,13 @@ Proofrun is a Chrome extension (Manifest V3). There is no backend: your tests, r
 - **Evidence.** Screenshots for each step, an optional tab video, console output and failed network requests (through the Chrome debugger), and token and cost estimates.
 - **Library.** Save tests into projects, group them into suites, and re-run either with one click. Each test keeps its run history.
 - **Replay and self-healing.** A saved test that passes is cached. Later runs replay its steps without calling the model, finding elements again by role, name and position. If the page has changed, the AI takes over from that step and refreshes the cache. Checks are always re-verified against the live page, and a failing run never replaces a good cache.
+- **Spoken results.** When a test or suite finishes, Proofrun says the verdict out loud with a voice on your computer. Secrets are never read out.
 - **Reports.** Export HTML, Markdown or JSON, or copy a ready-made GitHub issue.
 - **Any model.** Anthropic, OpenAI, Gemini or a local Ollama model, behind one interface, each with a "Test connection" button.
 
 ## Install from a release (no build needed)
 
-1. Download `proofrun-0.1.0-chrome.zip` from the [latest release](https://github.com/SaiGupta954/proofrun-extension/releases/latest) and unzip it.
+1. Download the `proofrun-…-chrome.zip` file from the [latest release](https://github.com/SaiGupta954/proofrun-extension/releases/latest) and unzip it.
 2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and choose the unzipped folder.
 3. For a free local model, install [Ollama](https://ollama.com), run `ollama pull qwen2.5vl:7b`, and start it with `OLLAMA_ORIGINS="chrome-extension://*"`.
 
