@@ -1,0 +1,146 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+
+/*
+ * Proofrun design tokens. Dark is the default; light mode is applied with
+ * data-theme="light" on <html>. Tailwind utilities read the CSS variables, so
+ * `bg-surface`, `text-muted`, `border-line` etc. switch with the theme.
+ */
+:root {
+  color-scheme: dark;
+  --bg: 228 14% 6%;
+  --bg-elev: 228 13% 9%;
+  --surface: 228 12% 11.5%;
+  --surface-2: 228 11% 15%;
+  --line: 228 10% 20%;
+  --line-strong: 228 9% 28%;
+  --fg: 225 25% 96%;
+  --muted: 226 10% 64%;
+  --faint: 226 8% 44%;
+  --accent: 252 92% 70%;
+  --accent-2: 222 95% 66%;
+  --accent-fg: 0 0% 100%;
+  --pass: 152 62% 52%;
+  --fail: 356 85% 64%;
+  --warn: 38 95% 60%;
+  --info: 205 90% 62%;
+  --glass: 228 14% 12% / 0.62;
+  --shadow-color: 230 50% 2%;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: 225 30% 97.5%;
+  --bg-elev: 0 0% 100%;
+  --surface: 0 0% 100%;
+  --surface-2: 225 25% 96%;
+  --line: 225 18% 89%;
+  --line-strong: 225 14% 80%;
+  --fg: 228 30% 10%;
+  --muted: 226 12% 40%;
+  --faint: 226 9% 58%;
+  --accent: 252 80% 58%;
+  --accent-2: 222 85% 54%;
+  --pass: 152 64% 36%;
+  --fail: 356 74% 52%;
+  --warn: 32 92% 46%;
+  --info: 205 85% 46%;
+  --glass: 0 0% 100% / 0.7;
+  --shadow-color: 228 30% 40%;
+}
+
+@theme inline {
+  --font-sans: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+
+  --color-bg: hsl(var(--bg));
+  --color-bg-elev: hsl(var(--bg-elev));
+  --color-surface: hsl(var(--surface));
+  --color-surface-2: hsl(var(--surface-2));
+  --color-line: hsl(var(--line));
+  --color-line-strong: hsl(var(--line-strong));
+  --color-fg: hsl(var(--fg));
+  --color-muted: hsl(var(--muted));
+  --color-faint: hsl(var(--faint));
+  --color-accent: hsl(var(--accent));
+  --color-accent-2: hsl(var(--accent-2));
+  --color-accent-fg: hsl(var(--accent-fg));
+  --color-pass: hsl(var(--pass));
+  --color-fail: hsl(var(--fail));
+  --color-warn: hsl(var(--warn));
+  --color-info: hsl(var(--info));
+  --color-glass: hsl(var(--glass));
+
+  --radius-card: 14px;
+
+  --shadow-card:
+    0 0 0 1px hsl(var(--line) / 0.6), 0 1px 2px hsl(var(--shadow-color) / 0.25),
+    0 8px 24px -8px hsl(var(--shadow-color) / 0.35);
+  --shadow-pop:
+    0 0 0 1px hsl(var(--line-strong) / 0.7), 0 2px 4px hsl(var(--shadow-color) / 0.2),
+    0 24px 48px -12px hsl(var(--shadow-color) / 0.55);
+  --shadow-glow: 0 0 0 1px hsl(var(--accent) / 0.5), 0 8px 28px -6px hsl(var(--accent) / 0.55);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-bg text-fg font-sans text-[13px] leading-5 antialiased;
+    font-feature-settings: 'cv11', 'ss01', 'ss03';
+  }
+  ::selection {
+    background: hsl(var(--accent) / 0.35);
+  }
+  :focus-visible {
+    outline: 2px solid hsl(var(--accent) / 0.8);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--line-strong)) transparent;
+  }
+}
+
+@layer components {
+  /* Layered card with a hairline top highlight for depth. */
+  .card {
+    @apply bg-surface shadow-card rounded-(--radius-card);
+    background-image: linear-gradient(180deg, hsl(var(--fg) / 0.035), transparent 40%);
+  }
+  .glass {
+    @apply bg-glass shadow-card;
+    backdrop-filter: blur(18px) saturate(1.4);
+  }
+  /* Soft ambient wash behind page content. */
+  .ambient {
+    background:
+      radial-gradient(60% 40% at 15% -5%, hsl(var(--accent) / 0.16), transparent 70%),
+      radial-gradient(50% 35% at 100% 0%, hsl(var(--accent-2) / 0.12), transparent 70%),
+      hsl(var(--bg));
+  }
+  .text-gradient {
+    background: linear-gradient(
+      100deg,
+      hsl(var(--fg)) 20%,
+      hsl(var(--accent)) 60%,
+      hsl(var(--accent-2))
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
