@@ -1,27 +1,43 @@
-import { matchAssertion, verifyEvidence } from '@/agent/assertions';
+import { checkNoErrors, matchAssertion, verifyEvidence } from '@/agent/assertions';
 import { needsConfirmation } from '@/agent/safety';
-import type { DecisionContext, HistoryEntry, Plan } from '@/agent/schemas';
+import type { Decision, DecisionContext, HistoryEntry, Plan } from '@/agent/schemas';
 import { providers } from '@/llm/providers';
 import type { Usage } from '@/llm/types';
 import { supportsVision } from '@/llm/vision';
 import { isBrowserAction, type Action } from '@/shared/actions';
+import { isUrlAllowed } from '@/shared/domains';
 import { getControl, IDLE, setControl } from '@/shared/control';
 import { getMedia, putScreenshot, saveRun } from '@/shared/db';
 import { describeAction } from '@/shared/describe';
 import { formatObservation, type Observation } from '@/shared/dom';
+import { fingerprint } from '@/shared/fingerprint';
+import { getTest, updateReplayCache, validCache } from '@/shared/library';
+import { cacheKey } from '@/shared/replay';
 import { sendToTab } from '@/shared/messages';
 import {
   getActiveRun,
+  type RunMeta,
   setActiveRun,
   type AssertionResult,
   type RunRecord,
   type RunStatus,
   type RunStep,
 } from '@/shared/run';
+import { loadSecrets, makeMasker, maskDeep, substitute } from '@/shared/secrets';
 import { loadSettings, type Settings } from '@/shared/settings';
+import { isSeriousNetwork, issuesForModel, formatConsole, formatNetwork } from '@/shared/telemetry';
 import { runAction } from './executor';
+import { replayNext } from './replay';
+import { startRecording, stopRecording } from './recorder';
 import { blobToBase64, captureShot } from './screenshot';
-import { ensureAllowed, ensureInjected } from './tabs';
+import {
+  drainNewIssues,
+  setTelemetryStep,
+  startTelemetry,
+  stopTelemetry,
+  telemetrySnapshot,
+} from './telemetry';
+import { ensureAllowed, ensureInjected, waitForLoad } from './tabs';
 
 /**
  * The agent orchestrator: observe → decide → act, until done / fail / the
@@ -31,17 +47,33 @@ import { ensureAllowed, ensureInjected } from './tabs';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let loopActive = false;
+/** A run started while the previous loop was still unwinding (suites). */
+let loopRequested = false;
+let onRunFinished: ((run: RunRecord) => void | Promise<void>) | null = null;
+
+/** Lets the suite runner react when a run ends (kept as a hook to avoid an import cycle). */
+export function setRunFinishedHook(fn: typeof onRunFinished) {
+  onRunFinished = fn;
+}
 
 function providerConfig(settings: Settings, run: Pick<RunRecord, 'provider' | 'model'>) {
   return { ...settings.providers[run.provider], model: run.model };
 }
 
-export async function planTest(tabId: number, test: string) {
+/** Masks secret values for the current run (set when the loop starts). */
+let mask: (s: string) => string = (t) => t;
+
+export async function planTest(tabId: number, test: string, projectId?: string) {
   const settings = await loadSettings();
   const tab = await ensureAllowed(tabId);
   const id = settings.activeProvider;
   const cfg = settings.providers[id];
-  return providers[id].extractPlan(cfg, test, { url: tab.url ?? '', title: tab.title ?? '' });
+  // A secret value pasted straight into the test still never reaches the model.
+  const m = makeMasker(await loadSecrets(projectId));
+  return providers[id].extractPlan(cfg, m(test), {
+    url: m(tab.url ?? ''),
+    title: m(tab.title ?? ''),
+  });
 }
 
 export async function startRun(
@@ -49,6 +81,8 @@ export async function startRun(
   test: string,
   plan: Plan,
   planUsage?: Usage,
+  streamId?: string,
+  { startUrl, replay, ...meta }: RunMeta & { startUrl?: string; replay?: boolean } = {},
 ): Promise<RunRecord> {
   const existing = await getActiveRun();
   if (existing?.status === 'running') throw new Error('A test is already running. Stop it first.');
@@ -59,6 +93,7 @@ export async function startRun(
   if (!model) throw new Error('Choose a model in Settings first.');
 
   const run: RunRecord = {
+    ...meta,
     id: crypto.randomUUID(),
     test,
     plan,
@@ -75,8 +110,46 @@ export async function startRun(
     usage: { input: planUsage?.input ?? 0, output: planUsage?.output ?? 0 },
     llmCalls: planUsage ? 1 : 0,
     injectionFlags: [],
+    console: [],
+    network: [],
+    telemetry: settings.captureTelemetry ? 'on' : 'off',
   };
-  await setActiveRun(run);
+  if (settings.captureTelemetry) {
+    try {
+      await startTelemetry(tabId);
+    } catch (err) {
+      run.telemetry = 'failed';
+      run.telemetryError = /already attached/i.test(String(err))
+        ? 'DevTools (or another debugger) is attached to this tab. Close it to capture console and network.'
+        : (err as Error).message;
+    }
+  }
+  if (streamId) {
+    try {
+      run.recording = await startRecording(run.id, streamId);
+    } catch (err) {
+      run.videoError = `Video not recorded: ${(err as Error).message}`;
+    }
+  }
+  if (meta.testId && settings.replayCache && replay !== false) {
+    const saved = await getTest(meta.testId).catch(() => undefined);
+    const cache = saved && validCache(saved);
+    if (cache && cache.key === cacheKey(test, plan))
+      run.replay = { steps: cache.steps, cursor: 0, active: true, replayed: 0, aiChecks: 0 };
+  }
+  // Open the test's start page only now, so capture sees errors during page load.
+  if (startUrl) {
+    if (!isUrlAllowed(startUrl, settings.allowedDomains)) {
+      stopTelemetry();
+      if (run.recording) await stopRecording().catch(() => {});
+      throw new Error(`${new URL(startUrl).host} is not on your allowed domains.`);
+    }
+    await chrome.tabs.update(tabId, { url: startUrl, active: true });
+    await sleep(100);
+    await waitForLoad(tabId);
+    run.startUrl = startUrl;
+  }
+  await persist(run);
   await setControl({
     status: 'running',
     tabId,
@@ -98,7 +171,13 @@ export async function resumeRunIfNeeded(): Promise<void> {
     last.status = 'failed';
     last.message = 'Interrupted: the extension restarted during this step.';
     last.endedAt = Date.now();
-    await setActiveRun(run);
+    await persist(run);
+  }
+  if (run.telemetry === 'on') {
+    await startTelemetry(run.tabId, { console: run.console, network: run.network }).catch(() => {
+      run.telemetry = 'lost';
+    });
+    await persist(run);
   }
   void loop();
 }
@@ -107,17 +186,23 @@ export async function answerConfirm(approve: boolean): Promise<void> {
   const run = await getActiveRun();
   if (!run?.pendingConfirm) return;
   run.pendingConfirm.answer = approve;
-  await setActiveRun(run);
+  await persist(run);
 }
 
 export async function dismissRun(): Promise<void> {
   const run = await getActiveRun();
   if (run?.status === 'running') throw new Error('Stop the run first.');
+  const suite = (await chrome.storage.session.get('proofrun:suite'))['proofrun:suite'] as
+    { status?: string } | undefined;
+  if (suite?.status === 'running') throw new Error('A suite is running. Stop the suite first.');
   await setActiveRun(null);
 }
 
 async function loop(): Promise<void> {
-  if (loopActive) return;
+  if (loopActive) {
+    loopRequested = true;
+    return;
+  }
   loopActive = true;
   // Extension API calls keep the MV3 service worker alive during long runs.
   const keepAlive = setInterval(() => void chrome.runtime.getPlatformInfo(), 20_000);
@@ -130,11 +215,19 @@ async function loop(): Promise<void> {
   } finally {
     clearInterval(keepAlive);
     loopActive = false;
+    if (loopRequested) {
+      loopRequested = false;
+      void loop();
+    }
   }
 }
 
 async function runLoop(): Promise<void> {
   const settings = await loadSettings();
+  const first = await getActiveRun();
+  const secrets = await loadSecrets(first?.projectId);
+  mask = makeMasker(secrets);
+  const secretValues = Object.values(secrets).filter((v) => v.length >= 3);
   for (;;) {
     let run = await getActiveRun();
     if (!run || run.status !== 'running') return;
@@ -157,15 +250,16 @@ async function runLoop(): Promise<void> {
       return finish(run, 'failed', (err as Error).message);
     }
     await ensureInjected(run.tabId);
-    const obs = await sendToTab(run.tabId, 'dom:observe', {});
+    const obs = maskDeep(await sendToTab(run.tabId, 'dom:observe', {}), mask);
     let shot: Awaited<ReturnType<typeof captureShot>> | undefined;
     try {
-      shot = await captureShot(run.tabId);
+      shot = await captureShot(run.tabId, 1024, secretValues);
     } catch {
       /* tab not visible: continue without a screenshot */
     }
     const screenshotId = shot ? await putScreenshot(run.id, shot.full, shot.thumb) : undefined;
 
+    const newIssues = drainNewIssues();
     const step: RunStep = {
       index: run.steps.length + 1,
       label: 'Thinking…',
@@ -176,41 +270,80 @@ async function runLoop(): Promise<void> {
       source: 'ai',
     };
     run.steps.push(step);
+    setTelemetryStep(step.index);
     run.lastPageText = formatObservation(obs);
-    await setActiveRun(run);
-    await setControl({ ...(await getControl()), label: 'Thinking…', step: step.index });
 
-    // DECIDE
-    const ctx: DecisionContext = {
-      test: run.test,
-      plan: run.plan,
-      history: historyOf(run),
-      observation: obs,
-      screenshot: run.vision ? shot?.base64 : undefined,
+    // DECIDE: from the replay cache when the page still matches, otherwise the model.
+    let decision: Decision | undefined;
+    let checkHandoff = false;
+    if (run.replay?.active) {
+      const next = replayNext(run.replay, obs);
+      if (next.kind === 'replay') {
+        decision = next.decision;
+        step.source = 'replay';
+        run.replay.cursor++;
+        run.replay.replayed++;
+      } else if (next.kind === 'check') {
+        checkHandoff = true;
+        step.healed = next.reason;
+      } else {
+        run.replay.active = false;
+        run.replay.healed = { step: step.index, reason: next.reason };
+        step.healed = next.reason;
+      }
+    }
+    await persist(run);
+    await setControl({
+      ...(await getControl()),
+      label: decision ? 'Replaying…' : 'Thinking…',
       step: step.index,
-      maxSteps: run.maxSteps,
-      assertionStatus: assertionStatus(run),
-    };
-    let decision;
-    try {
-      const res = await providers[run.provider].decideNextAction(
-        providerConfig(settings, run),
-        ctx,
-      );
-      decision = res.decision;
-      run = (await getActiveRun()) ?? run;
-      run.usage.input += res.usage.input;
-      run.usage.output += res.usage.output;
-      run.llmCalls += res.retried ? 2 : 1;
-      run.steps.at(-1)!.retried = res.retried || undefined;
-    } catch (err) {
-      run = (await getActiveRun()) ?? run;
-      const s = run.steps.at(-1)!;
-      s.status = 'failed';
-      s.label = 'Model error';
-      s.message = (err as Error).message;
-      s.endedAt = Date.now();
-      return finish(run, 'error', `Model call failed: ${(err as Error).message}`);
+    });
+
+    if (!decision) {
+      const ctx: DecisionContext = {
+        test: run.test,
+        plan: run.plan,
+        history: historyOf(run),
+        observation: obs,
+        screenshot: run.vision ? shot?.base64 : undefined,
+        step: step.index,
+        maxSteps: run.maxSteps,
+        assertionStatus: assertionStatus(run),
+        newIssues: issuesForModel(newIssues.console, newIssues.network).map(mask),
+      };
+      try {
+        const res = await providers[run.provider].decideNextAction(
+          providerConfig(settings, run),
+          ctx,
+        );
+        decision = res.decision;
+        run = (await getActiveRun()) ?? run;
+        run.usage.input += res.usage.input;
+        run.usage.output += res.usage.output;
+        run.llmCalls += res.retried ? 2 : 1;
+        run.steps.at(-1)!.retried = res.retried || undefined;
+      } catch (err) {
+        run = (await getActiveRun()) ?? run;
+        const s = run.steps.at(-1)!;
+        s.status = 'failed';
+        s.label = 'Model error';
+        s.message = (err as Error).message;
+        s.endedAt = Date.now();
+        return finish(run, 'error', `Model call failed: ${(err as Error).message}`);
+      }
+      if (checkHandoff && run.replay) {
+        // A check leaves the page as it is, so replay can carry on afterwards.
+        if (decision.action.type === 'assert') {
+          run.replay.cursor++;
+          run.replay.aiChecks++;
+        } else {
+          run.replay.active = false;
+          run.replay.healed = {
+            step: step.index,
+            reason: 'While re-checking, the AI chose a different action; it continues from here.',
+          };
+        }
+      }
     }
 
     const current = run.steps.at(-1)!;
@@ -220,6 +353,13 @@ async function runLoop(): Promise<void> {
     current.action = action;
     current.thought = decision.thought;
     current.label = describeAction(action, target?.name);
+    // Fingerprints let a later run find the same elements again (replay cache).
+    current.target = target ? fingerprint(target, obs) : undefined;
+    if (action.type === 'assert')
+      current.evidenceTargets = action.evidenceRefs
+        .map((r) => obs.elements.find((e) => e.ref === r))
+        .filter((e) => !!e)
+        .map((e) => fingerprint(e, obs));
     if (decision.pageInstructions?.trim())
       run.injectionFlags.push(decision.pageInstructions.trim());
 
@@ -256,26 +396,37 @@ async function runLoop(): Promise<void> {
           s.status = 'blocked';
           s.message = 'You declined this action.';
           s.endedAt = Date.now();
-          await setActiveRun(run);
+          await persist(run);
           continue;
         }
       }
       current.status = 'running';
-      await setActiveRun(run);
+      await persist(run);
       await setControl({ ...(await getControl()), label: current.label, step: current.index });
       let result;
+      let used: string[] = [];
       try {
-        result = await runAction(run.tabId, action);
+        const prepared = withSecrets(action, secrets);
+        used = prepared.used;
+        result = await runAction(run.tabId, prepared.action, current.label);
       } catch (err) {
         result = { ok: false, message: (err as Error).message };
       }
       run = (await getActiveRun()) ?? run;
+      if (used.length) run.secretsUsed = [...new Set([...(run.secretsUsed ?? []), ...used])];
       const s = run.steps.at(-1)!;
       s.status = result.blocked ? 'blocked' : result.ok ? 'ok' : 'failed';
-      s.message = result.message;
+      s.message = mask(result.message);
       s.endedAt = Date.now();
+      if (s.source === 'replay' && !result.ok && run.replay?.active) {
+        run.replay.active = false;
+        run.replay.healed = {
+          step: s.index,
+          reason: `The replayed action did not work (${s.message}); the AI continues from here.`,
+        };
+      }
     }
-    await setActiveRun(run);
+    await persist(run);
   }
 }
 
@@ -305,6 +456,21 @@ function recordAssertion(
   step: RunStep,
 ) {
   const verdict = verifyEvidence(action, obs);
+  // "No errors" cannot pass while errors were captured, whatever the screen shows.
+  if (verdict.pass) {
+    const t = telemetrySnapshot();
+    const issues = t
+      ? [
+          ...t.console.filter((c) => c.level === 'error').map(formatConsole),
+          ...t.network.filter(isSeriousNetwork).map(formatNetwork),
+        ]
+      : [];
+    const why = checkNoErrors(action.description, action.expected, issues);
+    if (why) {
+      verdict.pass = false;
+      verdict.downgraded = why;
+    }
+  }
   const result: AssertionResult = {
     planIndex: matchAssertion(run.plan.assertions, action.description),
     description: action.description,
@@ -329,7 +495,7 @@ async function askConfirmation(run: RunRecord, step: RunStep): Promise<boolean> 
   run.pendingConfirm = { step: step.index, label: step.label };
   step.status = 'blocked';
   step.message = 'Waiting for your confirmation…';
-  await setActiveRun(run);
+  await persist(run);
   await setControl({
     ...(await getControl()),
     status: 'paused',
@@ -347,7 +513,7 @@ async function askConfirmation(run: RunRecord, step: RunStep): Promise<boolean> 
     const answer = r.pendingConfirm?.answer;
     if (answer !== undefined) {
       delete r.pendingConfirm;
-      await setActiveRun(r);
+      await persist(r);
       await setControl({ ...c, status: 'running' });
       return answer;
     }
@@ -381,16 +547,62 @@ async function finishWithVerdict(run: RunRecord) {
   );
 }
 
+/** Saves the run, folding in the console/network captured so far. */
+async function persist(run: RunRecord) {
+  const t = telemetrySnapshot();
+  if (t && run.telemetry !== 'off' && run.telemetry !== 'failed') {
+    run.console = t.console;
+    run.network = t.network;
+    if (t.lost) run.telemetry = 'lost';
+  }
+  // Nothing stored (session state, IndexedDB, exports) ever holds a secret value.
+  Object.assign(run, maskDeep(run, mask));
+  await setActiveRun(run);
+}
+
+/** Fills {{NAME}} placeholders in the action that is about to run (never stored). */
+function withSecrets<A extends Parameters<typeof runAction>[1]>(
+  action: A,
+  secrets: Record<string, string>,
+): { action: A; used: string[] } {
+  const field = action.type === 'type' ? 'text' : action.type === 'navigate' ? 'url' : null;
+  if (!field) return { action, used: [] };
+  const r = substitute((action as Record<string, string>)[field]!, secrets);
+  if (r.missing.length)
+    throw new Error(
+      `No value for ${r.missing.map((n) => `{{${n}}}`).join(', ')}. Add it under Settings → Test secrets.`,
+    );
+  return { action: { ...action, [field]: r.text }, used: r.used };
+}
+
 async function finish(run: RunRecord, status: RunStatus, reason?: string) {
+  if (run.recording) {
+    try {
+      const v = await stopRecording();
+      if (v)
+        run.video = { ...v, startedAt: run.recording.startedAt, mimeType: run.recording.mimeType };
+    } catch (err) {
+      run.videoError = `Video could not be saved: ${(err as Error).message}`;
+    }
+    delete run.recording;
+  }
   run.status = status;
   run.endedAt = Date.now();
   if (reason && status !== 'passed') run.error = reason;
   delete run.pendingConfirm;
   for (const s of run.steps)
     if (s.status === 'thinking' || s.status === 'running') s.status = 'failed';
-  await setActiveRun(run);
+  await persist(run);
+  stopTelemetry();
   await saveRun(run).catch(() => {});
+  // A passing run of a saved test becomes (or refreshes) its replay cache.
+  if (status === 'passed' && run.testId) await updateReplayCache(run).catch(() => {});
   await setControl(IDLE);
+  try {
+    await onRunFinished?.(run);
+  } catch (err) {
+    console.warn('[proofrun] run-finished hook failed', err);
+  }
 }
 
 /** "Explain failure": the model summarizes the likely cause from the evidence. */
@@ -420,6 +632,7 @@ export async function explainFailure(): Promise<string> {
     history: historyOf(run),
     failure: failure || 'The run did not pass.',
     pageText: run.lastPageText,
+    issues: issuesForModel(run.console, run.network, 12),
     screenshot: media ? await blobToBase64(media.full) : undefined,
   });
   const latest = (await getActiveRun()) ?? run;
@@ -427,7 +640,7 @@ export async function explainFailure(): Promise<string> {
   latest.usage.input += res.usage.input;
   latest.usage.output += res.usage.output;
   latest.llmCalls += 1;
-  await setActiveRun(latest);
+  await persist(latest);
   await saveRun(latest).catch(() => {});
   return res.text;
 }

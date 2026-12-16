@@ -4,14 +4,17 @@ import { sendToTab } from '@/shared/messages';
  * Captures the visible area of a tab. The overlay is hidden during capture so
  * screenshots show the page itself. captureVisibleTab is rate limited (~2/s).
  */
-async function captureRaw(tabId: number): Promise<string> {
+async function captureRaw(tabId: number, secretValues: string[] = []): Promise<string> {
   const tab = await chrome.tabs.get(tabId);
   if (!tab.active) throw new Error('The tab must be visible to take a screenshot.');
+  if (secretValues.length)
+    await sendToTab(tabId, 'dom:mask', { values: secretValues }).catch(() => {});
   await sendToTab(tabId, 'overlay:visibility', { hidden: true }).catch(() => {});
   try {
     return await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 85 });
   } finally {
     await sendToTab(tabId, 'overlay:visibility', { hidden: false }).catch(() => {});
+    if (secretValues.length) await sendToTab(tabId, 'dom:mask', { values: [] }).catch(() => {});
   }
 }
 
@@ -39,8 +42,8 @@ export async function captureTab(tabId: number, maxWidth = 1024): Promise<string
 }
 
 /** Full (for the model and evidence) + thumbnail (for the timeline). */
-export async function captureShot(tabId: number, maxWidth = 1024) {
-  const raw = await captureRaw(tabId);
+export async function captureShot(tabId: number, maxWidth = 1024, secretValues: string[] = []) {
+  const raw = await captureRaw(tabId, secretValues);
   const bmp = await createImageBitmap(await (await fetch(raw)).blob());
   try {
     const full = await resize(bmp, maxWidth, 0.72);

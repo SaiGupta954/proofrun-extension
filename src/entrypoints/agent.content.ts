@@ -1,4 +1,5 @@
 import { act, settle } from '@/content/act';
+import { maskSecrets } from '@/content/mask';
 import { observe } from '@/content/observe';
 import { Overlay } from '@/content/overlay';
 import { resolveRef } from '@/content/refs';
@@ -43,6 +44,11 @@ export default defineContentScript({
         return true;
       },
       'dom:settle': ({ timeoutMs }) => settle(timeoutMs),
+      'dom:mask': async ({ values }) => {
+        const n = maskSecrets(values);
+        if (n) await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return n;
+      },
       'overlay:bar': (state) => overlay.setBar(state),
       'overlay:ripple': ({ x, y }) => overlay.ripple(x, y),
       'overlay:clear': () => overlay.clear(),

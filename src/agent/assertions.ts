@@ -98,3 +98,23 @@ export function verifyEvidence(a: AssertAction, obs: Observation): EvidenceVerdi
   }
   return { pass: true, evidence };
 }
+
+const ERRORS_TOPIC = /\b(errors?|exceptions?|crash(es)?|fail(ures?|ed)?|broken)\b/i;
+
+/** True for checks like "no errors appear" / "page loads without errors". */
+export function isNoErrorsAssertion(text: string): boolean {
+  return ERRORS_TOPIC.test(text) && NEGATIVE.test(text);
+}
+
+/**
+ * A "no errors" check cannot pass while console errors or failed requests
+ * were captured, whatever the model saw on screen.
+ */
+export function checkNoErrors(
+  description: string,
+  expected: string,
+  issues: string[],
+): string | undefined {
+  if (!isNoErrorsAssertion(`${description} ${expected}`) || !issues.length) return undefined;
+  return `${issues.length} console/network error(s) were captured, e.g. ${issues[0]}`;
+}

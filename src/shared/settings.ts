@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
-export const PROVIDER_IDS = ['anthropic', 'openai', 'gemini', 'ollama'] as const;
+/** Ollama first: it runs locally and costs nothing. The cloud providers bill per use. */
+export const PROVIDER_IDS = ['ollama', 'anthropic', 'openai', 'gemini'] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 const providerConfig = z.object({
@@ -20,7 +21,7 @@ export const DEFAULT_ALLOWED_DOMAINS = [
 
 export const settingsSchema = z.object({
   version: z.literal(1).default(1),
-  activeProvider: z.enum(PROVIDER_IDS).default('anthropic'),
+  activeProvider: z.enum(PROVIDER_IDS).default('ollama'),
   providers: z
     .object({
       anthropic: providerConfig.default({ apiKey: '', model: 'claude-sonnet-5-5' }),
@@ -37,6 +38,14 @@ export const settingsSchema = z.object({
   allowedDomains: z.array(z.string()).default(DEFAULT_ALLOWED_DOMAINS),
   maxSteps: z.number().int().min(5).max(200).default(40),
   recordVideo: z.boolean().default(false),
+  /** Replay a saved test's last passing steps without the model; the AI takes over on any mismatch. */
+  replayCache: z.boolean().default(true),
+  /** Console + network capture through chrome.debugger during runs. */
+  captureTelemetry: z.boolean().default(true),
+  /** USD per 1M tokens, keyed "provider:model". Empty means "show tokens only". */
+  pricing: z
+    .record(z.string(), z.object({ input: z.number().min(0), output: z.number().min(0) }))
+    .default({}),
   /** 'debugger' sends trusted input through chrome.debugger (shows Chrome's debugging banner). */
   inputMode: z.enum(['dom', 'debugger']).default('dom'),
   onboarded: z.boolean().default(false),

@@ -7,5 +7,5 @@
     "jsx": "react-jsx",
     "types": ["chrome"]
   },
-  "exclude": [".output", "node_modules"]
+  "exclude": [".output", "node_modules", "e2e", "playwright.config.ts"]
 }

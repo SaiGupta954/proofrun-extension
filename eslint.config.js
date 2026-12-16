@@ -16,5 +16,11 @@ export default tseslint.config(
       '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
     },
   },
-  { files: ['scripts/**/*.mjs'], languageOptions: { globals: globals.node } },
+  {
+    files: ['scripts/**/*.mjs', 'demo-shop/*.mjs', 'e2e/**/*.mjs', '*.config.ts'],
+    languageOptions: { globals: globals.node },
+  },
+  { files: ['demo-shop/public/**/*.js'], languageOptions: { globals: globals.browser } },
+  // Playwright specs run in Node and pass callbacks into extension pages.
+  { files: ['e2e/**/*.ts'], languageOptions: { globals: { ...globals.node, ...globals.browser } } },
 );

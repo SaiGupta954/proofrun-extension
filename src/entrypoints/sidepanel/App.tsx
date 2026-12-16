@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   Bug,
+  FileText,
   FlaskConical,
   Library,
   Moon,
@@ -15,6 +16,7 @@ import { isUrlAllowed, looksLikeProduction } from '@/shared/domains';
 import { send } from '@/shared/messages';
 import { Badge, Button, Card, Logo, Segmented } from '@/ui/components';
 import { DebugView } from './DebugView';
+import { LibraryView } from './LibraryView';
 import { TestView } from './TestView';
 import { useActiveTab } from '@/ui/hooks/useActiveTab';
 import { useSettings } from '@/ui/hooks/useSettings';
@@ -29,7 +31,7 @@ export function App() {
 function Main() {
   const { settings, update } = useSettings();
   const tab = useActiveTab();
-  const [view, setView] = useState<'test' | 'debug'>('test');
+  const [view, setView] = useState<'test' | 'library' | 'debug'>('test');
 
   const url = tab?.url ?? '';
   const isWeb = /^https?:/.test(url);
@@ -46,11 +48,11 @@ function Main() {
         <Button
           variant="ghost"
           size="icon"
-          aria-label="Test library"
-          title="Test library"
+          aria-label="Reports"
+          title="Reports"
           onClick={() => void send('ui:openReport', {})}
         >
-          <Library className="size-4" />
+          <FileText className="size-4" />
         </Button>
         <Button
           variant="ghost"
@@ -134,6 +136,14 @@ function Main() {
               ),
             },
             {
+              value: 'library',
+              label: (
+                <>
+                  <Library className="size-3.5" /> Library
+                </>
+              ),
+            },
+            {
               value: 'debug',
               label: (
                 <>
@@ -147,6 +157,8 @@ function Main() {
         {view === 'debug' ? (
           // Keyed by tab: element refs belong to one page.
           <DebugView key={tab?.id} tab={tab} />
+        ) : view === 'library' ? (
+          <LibraryView tab={tab} allowed={allowed} onOpenTest={() => setView('test')} />
         ) : (
           <TestView tab={tab} allowed={allowed} />
         )}

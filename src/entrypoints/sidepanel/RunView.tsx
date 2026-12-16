@@ -10,16 +10,24 @@ import {
   Pause,
   Play,
   Plus,
+  Repeat,
   RotateCcw,
   ShieldAlert,
   Square,
+  Wand2,
   XCircle,
 } from 'lucide-react';
 import { send } from '@/shared/messages';
 import type { AssertionResult, RunRecord, RunStep, StepStatus } from '@/shared/run';
 import { Badge, Button, Card, Thumb, type Tone } from '@/ui/components';
 import { useControl, useNow } from '@/ui/hooks/useRun';
+import { useSettings } from '@/ui/hooks/useSettings';
 import { toast } from '@/ui/hooks/useToast';
+import { estimateCost, formatCost } from '@/shared/cost';
+import { isSeriousNetwork } from '@/shared/telemetry';
+import { ConsolePanel, NetworkPanel, VideoPanel } from './Evidence';
+import { ExportMenu } from './ExportMenu';
+import { SaveTestButton } from './SaveTest';
 import { cn } from '@/ui/lib/cn';
 
 const STEP_TONE: Record<StepStatus, Tone> = {
@@ -59,6 +67,109 @@ function assertionRows(run: RunRecord): { text: string; result?: AssertionResult
   return [...rows, ...extras];
 }
 
+/** How much of the run came from the replay cache, and where the AI took over. */
+function ReplaySummary({ run }: { run: RunRecord }) {
+  const r = run.replay!;
+  const running = run.status === 'running';
+  const healed = r.healed;
+  return (
+    <div
+      className={cn(
+        'flex gap-2.5 rounded-xl px-3 py-2.5 text-[12px] ring-1',
+        healed ? 'bg-warn/10 ring-warn/30' : 'bg-accent/10 ring-accent/25',
+      )}
+    >
+      {healed ? (
+        <Wand2 className="text-warn mt-0.5 size-4 shrink-0" />
+      ) : (
+        <Repeat className="text-accent mt-0.5 size-4 shrink-0" />
+      )}
+      <div className="min-w-0">
+        <div className={cn('font-medium', healed ? 'text-warn' : 'text-accent')}>
+          {healed
+            ? `Self-healed at step ${healed.step}`
+            : running
+              ? 'Replaying the last passing run'
+              : 'Replayed from cache'}
+        </div>
+        <div className="text-muted">
+          {r.replayed} step{r.replayed === 1 ? '' : 's'} replayed without the model
+          {r.aiChecks ? ` · ${r.aiChecks} check${r.aiChecks === 1 ? '' : 's'} by the AI` : ''}
+          {run.llmCalls
+            ? ` · ${run.llmCalls} model call${run.llmCalls === 1 ? '' : 's'}`
+            : ' · no model calls'}
+        </div>
+        {healed && (
+          <div className="text-muted mt-1">
+            {healed.reason}
+            {!running &&
+              (run.status === 'passed'
+                ? ' The AI finished the test and the cache was updated.'
+                : ' The cache was kept as it was.')}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The PASS/FAIL summary shown once a run ends. */
+function Verdict({ run }: { run: RunRecord }) {
+  const rows = assertionRows(run);
+  const checked = rows.filter((r) => r.result);
+  const passed = checked.filter((r) => r.result!.pass).length;
+  const consoleErrors = run.console.filter((c) => c.level === 'error').length;
+  const seriousNet = run.network.filter(isSeriousNetwork).length;
+  const ok = run.status === 'passed';
+  const Icon = ok ? CheckCircle2 : run.status === 'stopped' ? Square : XCircle;
+  const parts = [
+    rows.length ? `${passed}/${rows.length} assertions passed` : 'no assertions',
+    consoleErrors ? `${consoleErrors} console error${consoleErrors > 1 ? 's' : ''}` : '',
+    run.network.length
+      ? `${run.network.length} failed request${run.network.length > 1 ? 's' : ''}${seriousNet ? ` (${seriousNet} serious)` : ''}`
+      : '',
+  ].filter(Boolean);
+  return (
+    <motion.div
+      initial={{ opacity: 0, scale: 0.96 }}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ type: 'spring', stiffness: 380, damping: 28 }}
+      className={cn(
+        'mt-3 flex items-center gap-3 rounded-xl px-3 py-2.5 ring-1',
+        ok
+          ? 'bg-pass/10 ring-pass/30'
+          : run.status === 'stopped'
+            ? 'bg-surface-2 ring-line'
+            : 'bg-fail/10 ring-fail/30',
+      )}
+    >
+      <Icon
+        className={cn(
+          'size-7 shrink-0',
+          ok ? 'text-pass' : run.status === 'stopped' ? 'text-muted' : 'text-fail',
+        )}
+      />
+      <div className="min-w-0">
+        <div
+          className={cn(
+            'text-[15px] font-semibold tracking-tight',
+            ok ? 'text-pass' : run.status === 'stopped' ? 'text-fg' : 'text-fail',
+          )}
+        >
+          {ok
+            ? 'PASS'
+            : run.status === 'stopped'
+              ? 'STOPPED'
+              : run.status === 'error'
+                ? 'ERROR'
+                : 'FAIL'}
+        </div>
+        <div className="text-muted text-[11.5px]">{parts.join(' · ')}</div>
+      </div>
+    </motion.div>
+  );
+}
+
 function Header({ run }: { run: RunRecord }) {
   const control = useControl();
   const running = run.status === 'running';
@@ -66,6 +177,8 @@ function Header({ run }: { run: RunRecord }) {
   const now = useNow(running);
   const elapsed = (run.endedAt ?? now) - run.startedAt;
   const lastStep = run.steps.at(-1)?.index ?? 0;
+  const { settings } = useSettings();
+  const cost = estimateCost(run.usage, settings.pricing, run.provider, run.model);
 
   const status: { tone: Tone; label: string } = running
     ? paused
@@ -98,11 +211,13 @@ function Header({ run }: { run: RunRecord }) {
             <span className="text-faint truncate text-[11.5px]">
               {run.provider} · {run.model}
               {!run.vision && ' · text only'}
+              {run.replay && ' · replay'}
             </span>
           </div>
           <div className="mt-1.5 text-[14px] leading-snug font-semibold">{run.plan.title}</div>
         </div>
       </div>
+      {!running && <Verdict run={run} />}
       <div className="text-faint mt-2.5 grid grid-cols-3 gap-2 text-[11px]">
         <div>
           <div className="text-fg text-[13px] font-medium tabular-nums">
@@ -119,7 +234,7 @@ function Header({ run }: { run: RunRecord }) {
           <div className="text-fg text-[13px] font-medium tabular-nums">
             {fmtTokens(run.usage.input + run.usage.output)}
           </div>
-          tokens
+          tokens{cost !== undefined && <span> · {formatCost(cost)}</span>}
         </div>
       </div>
       {running && (
@@ -366,8 +481,22 @@ function StepCard({
                 {step.message}
               </p>
             )}
+            {step.healed && (
+              <div className="bg-warn/10 text-warn ring-warn/25 mt-1.5 flex gap-1.5 rounded-md px-1.5 py-1 text-[11px] ring-1">
+                <Wand2 className="mt-px size-3 shrink-0" />
+                <span>{step.healed}</span>
+              </div>
+            )}
             <div className="text-faint mt-1.5 flex items-center gap-1.5 text-[10.5px]">
-              <Bot className="size-3" /> AI decided{step.retried && ' · retried invalid reply'}
+              {step.source === 'replay' ? (
+                <span className="text-accent inline-flex items-center gap-1">
+                  <Repeat className="size-3" /> Replayed from cache
+                </span>
+              ) : (
+                <>
+                  <Bot className="size-3" /> AI decided{step.retried && ' · retried invalid reply'}
+                </>
+              )}
               {step.endedAt && (
                 <span>· {((step.endedAt - step.startedAt) / 1000).toFixed(1)}s</span>
               )}
@@ -403,10 +532,13 @@ export function RunView({
   run,
   onRerun,
   onNew,
+  inSuite,
 }: {
   run: RunRecord;
   onRerun: () => void;
   onNew: () => void;
+  /** Part of a running suite: the next test starts on its own. */
+  inSuite?: boolean;
 }) {
   const endRef = useRef<HTMLDivElement>(null);
   const running = run.status === 'running';
@@ -439,12 +571,14 @@ export function RunView({
         <ConfirmBanner run={run} />
       </AnimatePresence>
 
-      {run.error && run.status !== 'running' && (
-        <div className="bg-fail/10 ring-fail/30 flex gap-2 rounded-xl px-3 py-2.5 text-[12px] ring-1">
-          <AlertOctagon className="text-fail mt-0.5 size-4 shrink-0" />
-          <span>{run.error}</span>
-        </div>
-      )}
+      {run.error &&
+        run.status !== 'running' &&
+        !/^\d+ assertion\(s\) failed\.$/.test(run.error) && (
+          <div className="bg-fail/10 ring-fail/30 flex gap-2 rounded-xl px-3 py-2.5 text-[12px] ring-1">
+            <AlertOctagon className="text-fail mt-0.5 size-4 shrink-0" />
+            <span>{run.error}</span>
+          </div>
+        )}
       {run.summary && run.status === 'passed' && (
         <div className="bg-pass/10 ring-pass/30 flex gap-2 rounded-xl px-3 py-2.5 text-[12px] ring-1">
           <CheckCircle2 className="text-pass mt-0.5 size-4 shrink-0" />
@@ -464,7 +598,11 @@ export function RunView({
         </div>
       )}
 
+      {run.replay && <ReplaySummary run={run} />}
       <Assertions run={run} />
+      <VideoPanel run={run} />
+      <ConsolePanel run={run} />
+      <NetworkPanel run={run} />
 
       <div>
         <div className="text-faint mb-2 px-1 text-[11px] font-medium tracking-wide uppercase">
@@ -481,7 +619,23 @@ export function RunView({
         <div ref={endRef} />
       </div>
 
-      {!running && (
+      {!running && inSuite && (
+        <div className="text-muted pb-2 text-center text-[12px]">Next test starts in a moment…</div>
+      )}
+      {!running && !inSuite && (
+        <div className="flex gap-2">
+          <ExportMenu run={run} className="flex-1" />
+          {!run.testId && (
+            <SaveTestButton
+              className="flex-1"
+              test={run.test}
+              plan={run.plan}
+              startUrl={run.startUrl}
+            />
+          )}
+        </div>
+      )}
+      {!running && !inSuite && (
         <div className="flex gap-2 pb-2">
           <Button
             className="flex-1"

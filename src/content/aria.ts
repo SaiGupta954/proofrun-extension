@@ -36,6 +36,12 @@ export function implicitRole(el: Element): string {
 }
 
 const NO_TEXT = new Set(['SELECT', 'TEXTAREA', 'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+/** Elements that start a new line of text, so "<h3>Tee</h3><p>Soft</p>" reads "Tee Soft". */
+const BREAKS = new Set(
+  'ADDRESS ARTICLE ASIDE BLOCKQUOTE BR DD DIV DL DT FIGCAPTION FIGURE FOOTER FORM H1 H2 H3 H4 H5 H6 HEADER HR LI MAIN NAV OL P PRE SECTION TABLE TD TH TR UL'.split(
+    ' ',
+  ),
+);
 
 /** textContent minus the contents of form controls (a <select>'s options are not its label). */
 export function textOf(root: Node | null): string {
@@ -45,7 +51,12 @@ export function textOf(root: Node | null): string {
   const walk = (n: Node) => {
     for (const c of Array.from(n.childNodes)) {
       if (c.nodeType === Node.TEXT_NODE) out += c.textContent;
-      else if (c.nodeType === Node.ELEMENT_NODE && !NO_TEXT.has((c as Element).tagName)) walk(c);
+      else if (c.nodeType === Node.ELEMENT_NODE && !NO_TEXT.has((c as Element).tagName)) {
+        const br = BREAKS.has((c as Element).tagName);
+        if (br) out += ' ';
+        walk(c);
+        if (br) out += ' ';
+      }
     }
   };
   walk(root);

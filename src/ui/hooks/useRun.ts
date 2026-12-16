@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { getControl, IDLE, watchControl, type ControlState } from '@/shared/control';
+import type { SuiteRun } from '@/shared/library';
 import { getActiveRun, watchActiveRun, type RunRecord } from '@/shared/run';
+import { getActiveSuite, watchActiveSuite } from '@/shared/suite';
 
 export function useActiveRun(): { run: RunRecord | null; loaded: boolean } {
   const [state, setState] = useState<{ run: RunRecord | null; loaded: boolean }>({
@@ -32,4 +34,13 @@ export function useNow(active: boolean, everyMs = 1000): number {
     return () => clearInterval(t);
   }, [active, everyMs]);
   return now;
+}
+
+export function useActiveSuite(): SuiteRun | null {
+  const [suite, setSuite] = useState<SuiteRun | null>(null);
+  useEffect(() => {
+    void getActiveSuite().then(setSuite);
+    return watchActiveSuite(setSuite);
+  }, []);
+  return suite;
 }

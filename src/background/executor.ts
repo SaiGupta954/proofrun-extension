@@ -11,7 +11,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * Executes one browser action in a tab. Every action re-checks the allow
  * list, because the previous action may have navigated somewhere else.
  */
-export async function runAction(tabId: number, action: BrowserAction): Promise<ActResult> {
+export async function runAction(
+  tabId: number,
+  action: BrowserAction,
+  label?: string,
+): Promise<ActResult> {
   const settings = await loadSettings();
   const tab = await ensureAllowed(tabId);
 
@@ -31,7 +35,11 @@ export async function runAction(tabId: number, action: BrowserAction): Promise<A
     await chrome.tabs.update(tabId, { url });
     await sleep(100);
     await waitForLoad(tabId);
-    return { ok: true, message: `Opened ${url}`, navigated: true };
+    return {
+      ok: true,
+      message: `Opened ${label?.replace(/^Opening /, '') ?? url}`,
+      navigated: true,
+    };
   }
 
   await ensureInjected(tabId);
@@ -42,7 +50,7 @@ export async function runAction(tabId: number, action: BrowserAction): Promise<A
 
   try {
     if (trusted) {
-      result = await sendToTab(tabId, 'dom:act', { action, prepare: true });
+      result = await sendToTab(tabId, 'dom:act', { action, label, prepare: true });
       if (!result.ok) return result;
       if (action.type === 'click' && result.point) {
         await sendToTab(tabId, 'overlay:ripple', result.point);
@@ -60,13 +68,13 @@ export async function runAction(tabId: number, action: BrowserAction): Promise<A
       };
       await sendToTab(tabId, 'dom:settle', {}).catch(() => {});
     } else {
-      result = await sendToTab(tabId, 'dom:act', { action });
+      result = await sendToTab(tabId, 'dom:act', { action, label });
     }
   } catch (err) {
     // The message channel closes when the action unloads the page; that is a success.
     const now = await chrome.tabs.get(tabId);
     if (now.status !== 'loading' && now.url === before) throw err;
-    result = { ok: true, message: `${describeAction(action)} — page navigated` };
+    result = { ok: true, message: `${label ?? describeAction(action)} — page navigated` };
   }
 
   await sleep(60);

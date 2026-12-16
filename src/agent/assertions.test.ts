@@ -85,3 +85,19 @@ describe('matchAssertion', () => {
     expect(matchAssertion(plan, 'The logo is blue')).toBe(-1);
   });
 });
+
+describe('no-errors checks', async () => {
+  const { checkNoErrors, isNoErrorsAssertion } = await import('./assertions');
+  it('recognises "no errors" style assertions', () => {
+    expect(isNoErrorsAssertion('No errors appear')).toBe(true);
+    expect(isNoErrorsAssertion('The page loads without errors')).toBe(true);
+    expect(isNoErrorsAssertion('An error message is shown for a bad password')).toBe(false);
+    expect(isNoErrorsAssertion('Cart total is $25')).toBe(false);
+  });
+  it('downgrades only when issues exist', () => {
+    expect(checkNoErrors('No errors appear', 'none', [])).toBeUndefined();
+    expect(checkNoErrors('No errors appear', 'none', ['[network] POST /api → 500'])).toMatch(
+      /1 console\/network error/,
+    );
+  });
+});

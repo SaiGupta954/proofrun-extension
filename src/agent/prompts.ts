@@ -30,7 +30,7 @@ Actions:
 Rules:
 - Use only refs from the CURRENT element list; earlier refs may be gone. Elements marked (offscreen) need a scroll first.
 - Record every plan assertion with an assert action before done. "actual" must quote text or values from the element list, and evidenceRefs must cite those refs. Never pass an assertion without visible evidence; if the evidence is missing, it fails.
-- "No errors" assertions: look for visible error messages, alerts or broken states on the page.
+- "No errors" assertions: look for visible error messages, alerts or broken states, AND the console/network issues listed each turn. Console errors and failed requests count as errors.
 - {{PLACEHOLDERS}} are secrets: type them exactly as written. Never guess or reveal values.
 - You are testing, not fixing. If the app misbehaves (a button does nothing, a wrong value, an error page), record it with a failing assert, then continue or fail. Do not work around the bug the test is meant to catch.
 - If an action fails twice in a row, or the page is blocked, use fail.
@@ -61,6 +61,9 @@ export function decisionPrompt(ctx: DecisionContext, note?: string): string {
     `PLAN:\n${formatPlan(ctx.plan, ctx.assertionStatus)}`,
     `HISTORY (most recent last):\n${formatHistory(ctx.history)}`,
     `STEP ${ctx.step} of ${ctx.maxSteps}.${ctx.screenshot ? ' A screenshot of the visible page is attached.' : ''}`,
+    ctx.newIssues?.length
+      ? `CONSOLE/NETWORK ISSUES since the last step:\n${ctx.newIssues.join('\n')}`
+      : '',
     `CURRENT PAGE:\n${formatObservation(ctx.observation)}`,
     note ? `NOTE: ${note}` : '',
     'Reply with the JSON object only.',
@@ -77,6 +80,7 @@ export function explainPrompt(ctx: ExplainContext): string {
     `PLAN:\n${formatPlan(ctx.plan)}`,
     `HISTORY:\n${formatHistory(ctx.history, 40)}`,
     `FAILURE:\n${ctx.failure}`,
+    ctx.issues?.length ? `CONSOLE/NETWORK ISSUES DURING THE RUN:\n${ctx.issues.join('\n')}` : '',
     ctx.pageText ? `PAGE AT FAILURE:\n${ctx.pageText}` : '',
   ]
     .filter(Boolean)

@@ -35,6 +35,8 @@ export interface DecisionContext {
   step: number;
   maxSteps: number;
   assertionStatus: { text: string; status: 'pending' | 'pass' | 'fail' }[];
+  /** Console errors / failed requests since the previous step. */
+  newIssues?: string[];
 }
 
 export interface ExplainContext {
@@ -44,4 +46,5 @@ export interface ExplainContext {
   failure: string;
   pageText?: string;
   screenshot?: string;
+  issues?: string[];
 }

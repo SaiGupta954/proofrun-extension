@@ -185,10 +185,13 @@ export function observe(maxElements = 300): Observation {
       t.parentElement &&
       t.parentElement !== document.body &&
       !hasControl.has(t.parentElement) &&
-      collapse(t.parentElement.textContent).length <= 100
+      textOf(t.parentElement).length <= 100
     )
       t = t.parentElement;
     if (chosen.has(t)) continue;
+    // A live region or alert that wraps controls (e.g. <main aria-live>) is a layout
+    // container, not a message: its text is listed piece by piece instead.
+    if (hasControl.has(t)) continue;
     const rect = t.getBoundingClientRect();
     if (!inViewport(rect) || !isVisible(t, rect)) continue;
     if (!textOf(t)) continue;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { Play, Sparkles } from 'lucide-react';
 import type { Plan } from '@/agent/schemas';
@@ -7,84 +7,53 @@ import { EXAMPLE_PROMPTS } from '@/shared/examples';
 import { send } from '@/shared/messages';
 import { Button, Card, Kbd, Textarea } from '@/ui/components';
 import type { ActiveTab } from '@/ui/hooks/useActiveTab';
-import { useActiveRun } from '@/ui/hooks/useRun';
+import { useComposer } from '@/ui/hooks/useComposer';
+import { useActiveRun, useActiveSuite } from '@/ui/hooks/useRun';
 import { useSettings } from '@/ui/hooks/useSettings';
 import { toast } from '@/ui/hooks/useToast';
 import { ProviderDot } from '@/ui/settings/ProviderSettings';
 import { Hero } from '@/ui/three/Hero';
 import { PlanEditor } from './PlanEditor';
 import { RunView } from './RunView';
+import { SaveTestButton } from './SaveTest';
+import { SecretChips } from './SecretChips';
+import { SuiteBanner } from './SuiteBanner';
+import { errMsg, useRunStarter } from './useRunStarter';
 
-type Stage = 'compose' | 'planning' | 'review';
 type Usage = { input: number; output: number };
-
-const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function TestView({ tab, allowed }: { tab: ActiveTab | null; allowed: boolean }) {
   const { settings } = useSettings();
   const { run, loaded } = useActiveRun();
-  const [stage, setStage] = useState<Stage>('compose');
-  const [draft, setDraft] = useState('');
-  const [plan, setPlan] = useState<Plan | null>(null);
-  const [planUsage, setPlanUsage] = useState<Usage | undefined>();
-  const [starting, setStarting] = useState(false);
+  const suite = useActiveSuite();
+  const c = useComposer();
+  const { stage, draft, plan, planUsage } = c;
+  const { start: startRun, starting, preflight } = useRunStarter(tab, allowed);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const provider = settings.providers[settings.activeProvider];
   const needsKey = PROVIDERS[settings.activeProvider].needsKey && !provider.apiKey;
 
-  const preflight = (): boolean => {
-    if (needsKey) {
-      toast({
-        tone: 'warn',
-        title: 'Add an API key first',
-        body: 'Open Settings to choose a model.',
-      });
-      return false;
-    }
-    if (!tab?.id || !allowed) {
-      toast({
-        tone: 'warn',
-        title: 'This site is not on your allowed list',
-        body: 'Add it under Settings → Safety.',
-      });
-      return false;
-    }
-    return true;
-  };
-
   const makePlan = async () => {
     if (!draft.trim()) return inputRef.current?.focus();
     if (!preflight()) return;
-    setStage('planning');
+    c.set({ stage: 'planning' });
     try {
-      const res = await send('run:plan', { tabId: tab!.id!, test: draft.trim() });
-      setPlan(res.plan);
-      setPlanUsage(res.usage);
-      setStage('review');
+      const res = await send('run:plan', {
+        tabId: tab!.id!,
+        test: draft.trim(),
+        projectId: c.projectId,
+      });
+      // A new plan for an edited draft is no longer the saved test's plan.
+      c.set({ plan: res.plan, planUsage: res.usage, stage: 'review' });
     } catch (e) {
       toast({ tone: 'fail', title: 'Could not plan the test', body: errMsg(e) });
-      setStage('compose');
+      c.set({ stage: 'compose' });
     }
   };
 
-  const start = async (test: string, p: Plan, usage?: Usage) => {
-    if (!preflight()) return;
-    const cleaned: Plan = {
-      ...p,
-      steps: p.steps.map((s) => s.trim()).filter(Boolean),
-      assertions: p.assertions.map((s) => s.trim()).filter(Boolean),
-    };
-    if (!cleaned.steps.length)
-      return toast({ tone: 'warn', title: 'The plan needs at least one step' });
-    setStarting(true);
-    try {
-      await send('run:start', { tabId: tab!.id!, test, plan: cleaned, planUsage: usage });
-      setStage('compose');
-    } catch (e) {
-      toast({ tone: 'fail', title: 'Could not start', body: errMsg(e) });
-    } finally {
-      setStarting(false);
-    }
+  const start = async (test: string, p: Plan, usage?: Usage, testId = c.testId) => {
+    const ok = await startRun(test, p, { usage, testId, projectId: c.projectId });
+    if (ok) c.set({ stage: 'compose' });
   };
 
   // ⌘↵: plan from the composer, or run from plan review.
@@ -101,45 +70,91 @@ export function TestView({ tab, allowed }: { tab: ActiveTab | null; allowed: boo
 
   if (!loaded) return null;
 
+  const suiteBanner = suite && <SuiteBanner suite={suite} />;
   if (run) {
+    const inSuite = suite?.status === 'running';
     return (
-      <RunView
-        run={run}
-        onRerun={() => void start(run.test, run.plan)}
-        onNew={() => {
-          setDraft(run.test);
-          setPlan(null);
-          void send('run:dismiss', undefined);
-        }}
-      />
+      <>
+        {suiteBanner}
+        <RunView
+          run={run}
+          inSuite={inSuite}
+          onRerun={() => void start(run.test, run.plan, undefined, run.testId)}
+          onNew={() => {
+            c.set({
+              draft: run.test,
+              plan: null,
+              stage: 'compose',
+              testId: undefined,
+              testName: undefined,
+            });
+            void send('run:dismiss', undefined).catch((e: Error) =>
+              toast({ tone: 'warn', title: e.message }),
+            );
+          }}
+        />
+      </>
     );
   }
 
   if (stage === 'review' && plan)
     return (
-      <PlanEditor
-        plan={plan}
-        onChange={setPlan}
-        onBack={() => setStage('compose')}
-        onRun={() => void start(draft.trim(), plan, planUsage)}
-        starting={starting}
-      />
+      <>
+        {suiteBanner}
+        <PlanEditor
+          plan={plan}
+          onChange={(p) => c.set({ plan: p })}
+          onBack={() => c.set({ stage: 'compose' })}
+          onRun={() => void start(draft.trim(), plan, planUsage)}
+          starting={starting}
+          savedName={c.testName}
+          extra={
+            <SaveTestButton
+              test={draft.trim()}
+              plan={plan}
+              startUrl={tab?.url}
+              testId={c.testId}
+              defaultName={c.testName}
+            />
+          }
+        />
+      </>
     );
 
   const planning = stage === 'planning';
   return (
     <>
+      {suiteBanner}
+      {c.testName && (
+        <div className="text-muted flex items-center gap-2 px-1 text-[12px]">
+          <span className="min-w-0 flex-1 truncate">
+            Editing <span className="text-fg font-medium">{c.testName}</span>
+          </span>
+          <button
+            type="button"
+            className="text-faint hover:text-fg cursor-pointer"
+            onClick={c.reset}
+          >
+            New test instead
+          </button>
+        </div>
+      )}
       <Card className="p-2.5">
         <Textarea
           ref={inputRef}
           rows={5}
           value={draft}
           disabled={planning}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => c.set({ draft: e.target.value })}
           placeholder={
             'Describe a test in plain English…\n\ne.g. Log in as {{TEST_EMAIL}}, add "Blue T-shirt" to the cart, and check the total is $25.00.'
           }
           className="bg-transparent ring-0 hover:ring-0 focus:ring-0"
+        />
+        <SecretChips
+          onInsert={(t) =>
+            c.set({ draft: `${draft}${draft && !/\s$/.test(draft) ? ' ' : ''}${t}` })
+          }
         />
         <div className="border-line/60 mt-1 flex items-center gap-2 border-t pt-2.5">
           <button
@@ -207,7 +222,7 @@ export function TestView({ tab, allowed }: { tab: ActiveTab | null; allowed: boo
                 key={p.label}
                 type="button"
                 onClick={() => {
-                  setDraft(p.text);
+                  c.set({ draft: p.text });
                   inputRef.current?.focus();
                 }}
                 className="bg-surface text-muted shadow-card hover:text-fg h-7 cursor-pointer rounded-full px-3 text-[12px] transition-colors"

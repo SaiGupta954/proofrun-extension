@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowLeft, CheckCircle2, ListOrdered, Play, Plus, X } from 'lucide-react';
 import type { Plan } from '@/agent/schemas';
@@ -70,18 +71,24 @@ export function PlanEditor({
   onBack,
   onRun,
   starting,
+  extra,
+  savedName,
 }: {
   plan: Plan;
   onChange: (p: Plan) => void;
   onBack: () => void;
   onRun: () => void;
   starting: boolean;
+  /** Extra footer actions (Save test). */
+  extra?: ReactNode;
+  /** Name of the saved test being edited. */
+  savedName?: string;
 }) {
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-3">
       <Card className="p-3">
         <div className="text-faint mb-1 text-[11px] font-medium tracking-wide uppercase">
-          Plan · review before running
+          {savedName ? `Saved test · ${savedName}` : 'Plan · review before running'}
         </div>
         <Input
           value={plan.title}
@@ -107,10 +114,12 @@ export function PlanEditor({
           placeholder="Add assertion"
         />
       </Card>
-      <div className="flex items-center justify-between">
+      <div className="flex items-center gap-2">
         <Button variant="ghost" icon={<ArrowLeft className="size-4" />} onClick={onBack}>
           Edit test
         </Button>
+        <div className="flex-1" />
+        {extra}
         <Button
           variant="primary"
           loading={starting}

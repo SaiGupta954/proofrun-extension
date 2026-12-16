@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 /**
  * The action vocabulary shared by the executor, the debug panel and (from
- * Phase 3) the LLM. The model must answer with exactly one of these.
+ * the agent loop) the LLM. The model must answer with exactly one of these.
  */
 const ref = z.string().regex(/^e\d+$/, 'ref must look like "e12"');
 

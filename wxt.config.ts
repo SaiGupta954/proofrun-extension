@@ -11,7 +11,16 @@ export default defineConfig({
   manifest: {
     name: 'Proofrun',
     description: 'AI QA tester: describe a test in plain English and watch it run in your tab.',
-    permissions: ['storage', 'sidePanel', 'tabs', 'scripting', 'debugger'],
+    permissions: [
+      'storage',
+      'sidePanel',
+      'tabs',
+      'scripting',
+      'debugger',
+      'tabCapture',
+      'offscreen',
+      'unlimitedStorage',
+    ],
     host_permissions: ['<all_urls>'],
     action: { default_title: 'Open Proofrun' },
     commands: {

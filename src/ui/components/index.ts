@@ -5,3 +5,4 @@ export * from './Segmented';
 export * from './Logo';
 export * from './Toaster';
 export * from './Thumb';
+export * from './Modal';

@@ -1,6 +1,9 @@
 import type { Plan } from '@/agent/schemas';
 import type { Action } from './actions';
+import type { Fingerprint } from './fingerprint';
+import type { ReplayState } from './replay';
 import type { ProviderId } from './settings';
+import type { ConsoleEntry, NetworkEntry } from './telemetry';
 
 /**
  * A test run as the UI sees it. The active run lives in
@@ -23,6 +26,12 @@ export interface RunStep {
   url: string;
   source: 'ai' | 'replay';
   retried?: boolean;
+  /** Element the action used, for the replay cache. */
+  target?: Fingerprint;
+  /** Elements an assertion cited, for the replay cache. */
+  evidenceTargets?: Fingerprint[];
+  /** Why the replay handed this step to the AI. */
+  healed?: string;
 }
 
 export interface AssertionResult {
@@ -41,7 +50,15 @@ export interface AssertionResult {
   screenshotId?: string;
 }
 
-export interface RunRecord {
+export interface RunMeta {
+  /** Saved test this run came from. */
+  testId?: string;
+  projectId?: string;
+  /** Set when the run is part of a suite run. */
+  suiteRunId?: string;
+}
+
+export interface RunRecord extends RunMeta {
   id: string;
   test: string;
   plan: Plan;
@@ -66,6 +83,19 @@ export interface RunRecord {
   explanation?: string;
   /** Element list the model saw last; used by "Explain failure". */
   lastPageText?: string;
+  console: ConsoleEntry[];
+  network: NetworkEntry[];
+  /** on: captured; off: disabled in settings; lost: debugger detached mid-run; failed: could not attach. */
+  telemetry: 'on' | 'off' | 'lost' | 'failed';
+  telemetryError?: string;
+  /** Set while the offscreen recorder is running. */
+  recording?: { startedAt: number; mimeType: string };
+  video?: { id: string; startedAt: number; durationMs: number; bytes: number; mimeType: string };
+  videoError?: string;
+  /** Set when the run started from a saved test's replay cache. */
+  replay?: ReplayState;
+  /** Names of the secrets the run filled in (never the values). */
+  secretsUsed?: string[];
 }
 
 const KEY = 'proofrun:activeRun';

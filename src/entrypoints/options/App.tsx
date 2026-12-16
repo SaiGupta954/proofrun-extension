@@ -3,22 +3,26 @@ import { motion } from 'framer-motion';
 import {
   Cpu,
   HardDrive,
+  KeyRound,
   Palette,
   PlayCircle,
   RotateCcw,
   Shield,
   type LucideIcon,
 } from 'lucide-react';
-import { Badge, Button, Card, Field, Input, Logo, Segmented, Switch } from '@/ui/components';
+import { Button, Card, Field, Input, Logo, Segmented, Switch } from '@/ui/components';
+import { pricingKey } from '@/shared/cost';
 import { useSettings } from '@/ui/hooks/useSettings';
 import { toast } from '@/ui/hooks/useToast';
 import { DomainsEditor } from '@/ui/settings/DomainsEditor';
 import { ProviderSettings } from '@/ui/settings/ProviderSettings';
+import { SecretsEditor } from '@/ui/settings/SecretsEditor';
 import { cn } from '@/ui/lib/cn';
 
 const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
   { id: 'model', label: 'Model', icon: Cpu },
   { id: 'safety', label: 'Safety', icon: Shield },
+  { id: 'secrets', label: 'Test secrets', icon: KeyRound },
   { id: 'runs', label: 'Runs', icon: PlayCircle },
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'data', label: 'Data & privacy', icon: HardDrive },
@@ -41,6 +45,47 @@ function Section({
       <p className="text-muted mt-1 mb-4 max-w-prose">{description}</p>
       <Card className="p-5">{children}</Card>
     </section>
+  );
+}
+
+/** Optional token prices for the active model, used for cost estimates. */
+function PricingField() {
+  const { settings, update } = useSettings();
+  const provider = settings.activeProvider;
+  const model = settings.providers[provider].model;
+  const key = pricingKey(provider, model);
+  const price = settings.pricing[key] ?? { input: 0, output: 0 };
+  const set = (patch: Partial<typeof price>) =>
+    void update((s) => ({ ...s, pricing: { ...s.pricing, [key]: { ...price, ...patch } } }));
+  const num = (v: string) => Math.max(0, Number(v) || 0);
+  return (
+    <Field
+      label={`Token prices for ${model || 'the active model'} (USD per 1M tokens)`}
+      hint="Optional. Copy them from your provider's pricing page to see estimated cost per run. Leave at 0 to show tokens only."
+    >
+      <div className="flex items-center gap-2">
+        <span className="text-faint text-[12px]">Input $</span>
+        <Input
+          type="number"
+          min={0}
+          step="0.01"
+          value={price.input || ''}
+          placeholder="0"
+          onChange={(e) => set({ input: num(e.target.value) })}
+          className="w-24"
+        />
+        <span className="text-faint ml-2 text-[12px]">Output $</span>
+        <Input
+          type="number"
+          min={0}
+          step="0.01"
+          value={price.output || ''}
+          placeholder="0"
+          onChange={(e) => set({ output: num(e.target.value) })}
+          className="w-24"
+        />
+      </div>
+    </Field>
   );
 }
 
@@ -141,6 +186,21 @@ export function App() {
           </Section>
 
           <Section
+            id="secrets"
+            title="Test secrets"
+            description={
+              <>
+                Write <code className="text-fg">{'{{TEST_PASSWORD}}'}</code> in a test and Proofrun
+                types the real value locally. The model only ever sees the placeholder; values are
+                masked in screenshots sent to it, in the timeline and in exports. Stored only in
+                this browser.
+              </>
+            }
+          >
+            <SecretsEditor />
+          </Section>
+
+          <Section
             id="runs"
             title="Runs"
             description="Limits and evidence capture for each test run."
@@ -165,11 +225,9 @@ export function App() {
               </Field>
               <div className="flex items-center justify-between gap-4">
                 <div>
-                  <div className="flex items-center gap-2 font-medium">
-                    Record video <Badge tone="neutral">Phase 4</Badge>
-                  </div>
+                  <div className="flex items-center gap-2 font-medium">Record video</div>
                   <div className="text-muted text-[12px]">
-                    Capture a WebM of the tab during each run.
+                    Capture a WebM of the tab during each run (stored on this device).
                   </div>
                 </div>
                 <Switch
@@ -178,6 +236,36 @@ export function App() {
                   onChange={(v) => void update({ recordVideo: v })}
                 />
               </div>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="font-medium">Capture console and network</div>
+                  <div className="text-muted text-[12px]">
+                    Records console errors and failed requests through chrome.debugger. Chrome shows
+                    a “debugging this browser” banner during runs.
+                  </div>
+                </div>
+                <Switch
+                  label="Capture console and network"
+                  checked={settings.captureTelemetry}
+                  onChange={(v) => void update({ captureTelemetry: v })}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="font-medium">Replay saved tests from cache</div>
+                  <div className="text-muted text-[12px]">
+                    When a saved test passes, its steps are remembered. Later runs replay them
+                    without the model (faster, no tokens) and hand over to the AI wherever the page
+                    changed. Checks are always re-verified on the current page.
+                  </div>
+                </div>
+                <Switch
+                  label="Replay saved tests from cache"
+                  checked={settings.replayCache}
+                  onChange={(v) => void update({ replayCache: v })}
+                />
+              </div>
+              <PricingField />
             </div>
           </Section>
 
@@ -200,7 +288,7 @@ export function App() {
           <Section
             id="data"
             title="Data & privacy"
-            description="Settings and API keys live in chrome.storage.local. Tests, runs and screenshots will live in IndexedDB on this device."
+            description="Settings, API keys and test secrets live in chrome.storage.local. Tests, runs, screenshots and videos live in IndexedDB on this device. Nothing is sent anywhere except to the model provider you chose."
           >
             <div className="flex flex-wrap gap-2">
               <Button

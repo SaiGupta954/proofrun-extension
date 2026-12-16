@@ -48,11 +48,11 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
   ollama: {
     id: 'ollama',
     name: 'Ollama',
-    vendor: 'Local',
+    vendor: 'Local · free',
     needsKey: false,
     keyPlaceholder: '',
     suggestedModels: ['qwen2.5vl:7b', 'llama3.2-vision', 'llama3.1:8b'],
     hue: 0,
-    note: 'Runs on your machine. Start Ollama with OLLAMA_ORIGINS="chrome-extension://*" so the extension may call it.',
+    note: 'Runs on your machine at no cost. Start Ollama with OLLAMA_ORIGINS="chrome-extension://*" so the extension may call it.',
   },
 };

@@ -139,8 +139,8 @@ export function Onboarding({
               <div>
                 <h2 className="text-[20px] font-semibold tracking-[-0.02em]">Choose your model</h2>
                 <p className="text-muted mt-1 mb-4">
-                  Bring your own key. Calls go straight from this browser to the provider. There is
-                  no Proofrun server.
+                  Ollama runs a model on your own computer for free. Cloud providers need your own
+                  key and bill you per use. Either way there is no Proofrun server.
                 </p>
                 <ProviderSettings compact={!page} />
               </div>
@@ -180,7 +180,9 @@ export function Onboarding({
                       <code className="bg-surface-2 text-fg rounded px-1.5 py-0.5 font-mono text-[12px]">
                         pnpm demo
                       </code>
-                      <span className="text-faint block text-[11.5px]">(arrives in Phase 7)</span>
+                      <span className="text-faint block text-[11.5px]">
+                        It runs at localhost:4173. Demo login: demo@proofrun.test / proofrun-demo
+                      </span>
                     </span>
                   </li>
                   <li className="flex gap-2.5">
@@ -190,7 +192,8 @@ export function Onboarding({
                   <li className="flex gap-2.5">
                     <StepNum n={3} />
                     <span>
-                      Paste the test and press <Kbd>⌘</Kbd> <Kbd>↵</Kbd>.
+                      Paste the test and press <Kbd>⌘</Kbd> <Kbd>↵</Kbd>, or add all five demo tests
+                      from the Library tab.
                     </span>
                   </li>
                 </ol>
