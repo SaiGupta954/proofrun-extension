@@ -20,7 +20,13 @@ Proofrun is a Chrome extension (Manifest V3). There is no backend: your tests, r
 - **Reports.** Export HTML, Markdown or JSON, or copy a ready-made GitHub issue.
 - **Any model.** Anthropic, OpenAI, Gemini or a local Ollama model, behind one interface, each with a "Test connection" button.
 
-## Quick start
+## Install from a release (no build needed)
+
+1. Download `proofrun-0.1.0-chrome.zip` from the [latest release](https://github.com/SaiGupta954/proofrun-extension/releases/latest) and unzip it.
+2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and choose the unzipped folder.
+3. For a free local model, install [Ollama](https://ollama.com), run `ollama pull qwen2.5vl:7b`, and start it with `OLLAMA_ORIGINS="chrome-extension://*"`.
+
+## Build from source
 
 Requirements: Node 20+, pnpm (`corepack enable`), and Chrome 116+.
 
