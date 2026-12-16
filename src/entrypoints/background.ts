@@ -1,14 +1,22 @@
+import {
+  answerConfirm,
+  dismissRun,
+  explainFailure,
+  planTest,
+  resumeRunIfNeeded,
+  startRun,
+} from '@/background/agent';
 import { startControlSync, updateStatus } from '@/background/control';
 import { runAction } from '@/background/executor';
 import { captureTab } from '@/background/screenshot';
 import { ensureAllowed, ensureInjected } from '@/background/tabs';
 import { providers } from '@/llm/providers';
-import { IDLE, setControl } from '@/shared/control';
+import { getControl, IDLE, setControl } from '@/shared/control';
 import { registerHandlers, sendToTab, type MessageMap } from '@/shared/messages';
 import { loadSettings } from '@/shared/settings';
 
-// Service worker: the agent orchestrator. Phase 2 exposes observe/act/screenshot
-// for the debug panel; the agent loop arrives in Phase 3.
+// Service worker: the agent orchestrator (see background/agent.ts), plus the
+// observe/act/screenshot endpoints used by the debug panel.
 export default defineBackground(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
@@ -20,6 +28,7 @@ export default defineBackground(() => {
   });
 
   startControlSync();
+  void resumeRunIfNeeded();
 
   registerHandlers<MessageMap>({
     'provider:test': ({ provider, apiKey, baseUrl }) =>
@@ -46,9 +55,15 @@ export default defineBackground(() => {
     },
     'debug:session': async ({ tabId, on }) => {
       if (!on) return setControl(IDLE);
+      if ((await getControl()).source === 'run') throw new Error('A test run is in progress.');
       await ensureAllowed(tabId);
       await setControl({ status: 'running', tabId, source: 'debug', label: 'Debug session' });
     },
+    'run:plan': ({ tabId, test }) => planTest(tabId, test),
+    'run:start': ({ tabId, test, plan, planUsage }) => startRun(tabId, test, plan, planUsage),
+    'run:confirm': ({ approve }) => answerConfirm(approve),
+    'run:explain': () => explainFailure(),
+    'run:dismiss': () => dismissRun(),
     'control:set': ({ status }) => updateStatus(status),
   });
 });

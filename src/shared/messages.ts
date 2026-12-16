@@ -1,6 +1,8 @@
 import type { ActResult, BrowserAction } from './actions';
 import type { ControlStatus } from './control';
 import type { Observation } from './dom';
+import type { Plan } from '@/agent/schemas';
+import type { RunRecord } from './run';
 import type { ProviderId } from './settings';
 
 /**
@@ -27,6 +29,17 @@ export interface MessageMap {
   'debug:act': { req: { tabId: number; action: BrowserAction }; res: ActResult };
   'debug:highlight': { req: { tabId: number; ref: string }; res: boolean };
   'debug:session': { req: { tabId: number; on: boolean }; res: void };
+  'run:plan': {
+    req: { tabId: number; test: string };
+    res: { plan: Plan; usage: { input: number; output: number } };
+  };
+  'run:start': {
+    req: { tabId: number; test: string; plan: Plan; planUsage?: { input: number; output: number } };
+    res: RunRecord;
+  };
+  'run:confirm': { req: { approve: boolean }; res: void };
+  'run:explain': { req: void; res: string };
+  'run:dismiss': { req: void; res: void };
   /** From the in-page control bar or the side panel. */
   'control:set': { req: { status: ControlStatus }; res: void };
 }
